@@ -7,34 +7,50 @@ import org.json.JSONObject
 
 class GateRosterService(private val store: GateLocalAndHttp) {
 
-    suspend fun verifyAdminAndFetchSchool(schoolId: String, adminUser: String, adminPass: String): Result<Pair<String, List<GatePerson>>> =
+    suspend fun verifyAdminAndFetchSchool(schoolInput: String, adminUser: String, adminPass: String): Result<Pair<String, List<GatePerson>>> =
         withContext(Dispatchers.IO) {
-            val sid = store.sanitizeSchoolId(schoolId)
-            if (sid.isBlank()) return@withContext Result.failure(IllegalArgumentException("أدخل كود المدرسة أولاً"))
-            val usersRaw = store.unwrapPayloadJson(store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/users.json"))
-            if (usersRaw.isBlank()) return@withContext Result.failure(IllegalStateException("تعذر العثور على المدرسة ($sid) أو لا يوجد إنترنت"))
-            val usersArr = runCatching { JSONArray(usersRaw) }.getOrNull()
-                ?: return@withContext Result.failure(IllegalStateException("صيغة حسابات المدرسة غير صالحة"))
+            val rawInput = schoolInput.trim()
+            if (rawInput.isBlank()) return@withContext Result.failure(IllegalArgumentException("أدخل رمز تفعيل المدرسة أولاً"))
 
-            var ok = false
-            for (i in 0 until usersArr.length()) {
-                val o = usersArr.optJSONObject(i) ?: continue
-                val role = o.optString("role").uppercase()
-                if (o.optString("username").trim().equals(adminUser.trim(), true) &&
-                    o.optString("password").trim() == adminPass.trim() &&
-                    role in setOf("ADMIN", "PRINCIPAL", "MANAGER", "SUPERVISOR", "DEVELOPER", "TEACHER")
-                ) { ok = true; break }
+            val resolved = GateRegistryResolver.resolve(store, rawInput)
+            val sid = resolved?.schoolId?.takeIf { it.isNotBlank() } ?: store.sanitizeSchoolId(rawInput)
+            val passHash = GateRegistryResolver.sha256(adminPass.trim())
+            var verified = false
+
+            if (resolved != null && resolved.adminUsername.equals(adminUser.trim(), true)) {
+                if (adminPass.trim() == resolved.adminPasswordPlain || passHash.equals(resolved.adminPasswordHash, true)) verified = true
             }
-            if (!ok) return@withContext Result.failure(SecurityException("بيانات حساب الإدارة غير صحيحة لهذه المدرسة"))
+
+            val usersHttp = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/users.json")
+            if (!verified && !usersHttp.isNullOrBlank() && usersHttp.trim() != "null") {
+                for (o in parseUsersObjects(usersHttp)) {
+                    val role = o.optString("role").uppercase()
+                    val u = o.optString("username").trim()
+                    val p = o.optString("password").trim()
+                    val ph = o.optString("passwordHash").trim()
+                    if (u.equals(adminUser.trim(), true) && (p == adminPass.trim() || ph.equals(passHash, true)) &&
+                        role in setOf("ADMIN", "PRINCIPAL", "MANAGER", "SUPERVISOR", "DEVELOPER", "TEACHER")
+                    ) { verified = true; break }
+                }
+            }
+
+            if (resolved == null && (usersHttp.isNullOrBlank() || usersHttp.trim() == "null")) {
+                return@withContext Result.failure(IllegalStateException("تعذر العثور على المدرسة ($rawInput) أو لا يوجد إنترنت"))
+            }
+            if (!verified) return@withContext Result.failure(SecurityException("بيانات حساب الإدارة غير صحيحة لهذه المدرسة"))
 
             val settingsRaw = store.unwrapPayloadJson(store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/settings.json"))
-            val schoolName = runCatching { JSONObject(settingsRaw).optString("schoolName").ifBlank { sid } }.getOrDefault(sid)
+            val schoolName = resolved?.schoolName?.takeIf { it.isNotBlank() }
+                ?: runCatching { JSONObject(settingsRaw).optString("schoolName").ifBlank { sid } }.getOrDefault(sid)
+
+            val cur = store.loadConfig()
+            store.saveConfig(cur.copy(schoolId = sid, schoolName = schoolName))
             Result.success(schoolName to fetchRosterInternal(sid))
         }
 
     suspend fun syncAllFromCloud(schoolId: String): Triple<List<GatePerson>, Map<String, BiometricProfile>, Pair<String, String>?> =
         withContext(Dispatchers.IO) {
-            val sid = store.sanitizeSchoolId(schoolId)
+            val sid = GateRegistryResolver.resolve(store, schoolId)?.schoolId ?: store.sanitizeSchoolId(schoolId)
             val roster = fetchRosterInternal(sid)
             val profRaw = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles.json").orEmpty()
             val merged = store.loadCachedProfiles().toMutableMap()
@@ -42,26 +58,32 @@ class GateRosterService(private val store: GateLocalAndHttp) {
             store.saveCachedProfiles(merged)
             val shiftRaw = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/school_shift_schedule.json").orEmpty()
             val shift = runCatching {
-                val o = JSONObject(shiftRaw)
-                val st = o.optString("shiftStart", "")
+                val o = JSONObject(shiftRaw); val st = o.optString("shiftStart", "")
                 if (st.isNotBlank()) st to o.optString("shiftEnd", "13:00").ifBlank { "13:00" } else null
             }.getOrNull()
             Triple(roster, merged, shift)
         }
 
+    private fun parseUsersObjects(rawHttp: String): List<JSONObject> {
+        val list = mutableListOf<JSONObject>()
+        val unwrapped = store.unwrapPayloadJson(rawHttp)
+        runCatching { val arr = JSONArray(unwrapped); for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(list::add) }
+        if (list.isEmpty()) {
+            runCatching { val obj = JSONObject(rawHttp); val ks = obj.keys(); while (ks.hasNext()) obj.optJSONObject(ks.next())?.let(list::add) }
+        }
+        return list
+    }
+
     fun fetchRosterInternal(sid: String): List<GatePerson> {
         val people = mutableListOf<GatePerson>()
-        val usersRaw = store.unwrapPayloadJson(store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/users.json"))
-        runCatching {
-            val arr = JSONArray(usersRaw)
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (!o.optBoolean("isActive", true)) continue
-                val role = o.optString("role").uppercase()
-                if (role in setOf("TEACHER", "ADMIN", "PRINCIPAL", "SUPERVISOR", "STAFF", "COUNSELOR")) {
-                    val ar = when (role) { "ADMIN", "PRINCIPAL" -> "مدير"; "SUPERVISOR" -> "معاون"; else -> "معلم" }
-                    people.add(GatePerson(o.optString("id"), o.optString("fullName").ifBlank { o.optString("username") }, PersonType.STAFF, ar, username = o.optString("username")))
-                }
+        val usersHttp = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/users.json").orEmpty()
+        for (o in parseUsersObjects(usersHttp)) {
+            if (!o.optBoolean("isActive", true)) continue
+            val role = o.optString("role").uppercase()
+            if (role in setOf("TEACHER", "ADMIN", "PRINCIPAL", "SUPERVISOR", "STAFF", "COUNSELOR")) {
+                val ar = when (role) { "ADMIN", "PRINCIPAL" -> "مدير"; "SUPERVISOR" -> "معاون"; else -> "معلم" }
+                val id = o.optString("id").ifBlank { o.optString("userId").ifBlank { o.optString("username") } }
+                people.add(GatePerson(id, o.optString("fullName").ifBlank { o.optString("username") }, PersonType.STAFF, ar, username = o.optString("username")))
             }
         }
         val stuRaw = store.unwrapPayloadJson(store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/honor_roll.json"))
@@ -85,7 +107,7 @@ class GateRosterService(private val store: GateLocalAndHttp) {
             val map = store.loadCachedProfiles().toMutableMap()
             map[profile.personId] = profile.copy(updatedAt = System.currentTimeMillis())
             store.saveCachedProfiles(map)
-            val sid = store.sanitizeSchoolId(schoolId)
+            val sid = GateRegistryResolver.resolve(store, schoolId)?.schoolId ?: store.sanitizeSchoolId(schoolId)
             if (sid.isNotBlank()) {
                 val arr = JSONArray(); map.values.forEach { arr.put(it.toJson()) }
                 val body = JSONObject().put("payloadJson", arr.toString()).put("updatedAt", System.currentTimeMillis()).toString()

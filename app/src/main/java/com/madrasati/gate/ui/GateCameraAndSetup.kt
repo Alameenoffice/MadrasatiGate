@@ -71,7 +71,8 @@ fun SetupSchoolScreen(
                             val res = repo.rosterService.verifyAdminAndFetchSchool(schoolId, username, password)
                             loading = false
                             res.onSuccess { (name, list) ->
-                                val cfg = initialConfig.copy(schoolId = schoolId.trim(), schoolName = name, adminPin = adminPin.trim().ifBlank { "1234" })
+                                val resolvedId = repo.store.loadConfig().schoolId.ifBlank { schoolId.trim() }
+                                val cfg = initialConfig.copy(schoolId = resolvedId, schoolName = name, adminPin = adminPin.trim().ifBlank { "1234" })
                                 repo.store.saveConfig(cfg)
                                 onConfigured(cfg, list)
                             }.onFailure { errorMsg = it.message ?: "فشل التحقق" }
