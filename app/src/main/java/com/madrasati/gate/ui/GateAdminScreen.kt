@@ -1,96 +1,76 @@
 package com.madrasati.gate.ui
-
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FaceRetouchingNatural
-import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.madrasati.gate.data.BiometricProfile
-import com.madrasati.gate.data.GatePerson
-import com.madrasati.gate.data.PersonType
-
+import androidx.compose.ui.unit.*
+import com.madrasati.gate.data.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AdminEnrollmentScreen(
-    roster: List<GatePerson>,
-    profiles: Map<String, BiometricProfile>,
-    enrollTarget: GatePerson?,
-    hasCameraPerm: Boolean,
-    onRequestCamera: () -> Unit,
-    onStartEnrollFace: (GatePerson) -> Unit,
-    onCancelEnrollFace: () -> Unit,
-    onSaveFaceVectors: (GatePerson, List<FloatArray>) -> Unit,
-    onEnrollDeviceFingerprint: (GatePerson) -> Unit,
-    onChangeSchool: () -> Unit,
-    onBackToKiosk: () -> Unit
-) {
+fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<String, BiometricProfile>, enrollTarget: GatePerson?, hasCameraPerm: Boolean, onRequestCamera: () -> Unit, onStartEnrollFace: (GatePerson) -> Unit, onCancelEnrollFace: () -> Unit, onSaveFaceVectors: (GatePerson, List<FloatArray>) -> Unit, onEnrollDeviceFingerprint: (GatePerson) -> Unit, onSaveShift: (String, String) -> Unit, onChangeSchool: () -> Unit, onBackToKiosk: () -> Unit) {
     if (enrollTarget != null) {
         val captured = remember(enrollTarget.id) { mutableStateListOf<FloatArray>() }
-        var hint by remember { mutableStateOf("ثبّت وجه ${enrollTarget.fullName} داخل الدائرة لالتقاط 3 عينات") }
+        var hint by remember { mutableStateOf("ضع وجه ${enrollTarget.fullName} داخل الدائرة لبدء الالتقاط") }
+        var mode by remember { mutableStateOf("IDLE") }
         var lastCap by remember { mutableLongStateOf(0L) }
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val haptic = LocalHapticFeedback.current
+        val ringColor by animateColorAsState(when (mode) { "CAPTURED" -> Color(0xFF22C55E); "DETECTED" -> Color(0xFF38BDF8); else -> GoldAccent }, label = "enRing")
+        val step = when (captured.size) { 0 -> "اللقطة 1/3: انظر مباشرةً إلى الكاميرا"; 1 -> "اللقطة 2/3: أمل رأسك قليلاً لليمين أو اليسار"; else -> "اللقطة 3/3: ثبّت وجهك لإتمام التسجيل" }
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("تسجيل بصمة الوجه: ${enrollTarget.fullName}", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
-            Text("العينات الملتقطة: ${captured.size} / 3 • $hint", fontSize = 13.sp, color = GoldAccent, textAlign = TextAlign.Center)
-            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(24.dp)).border(2.dp, GoldAccent, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-                if (hasCameraPerm) {
-                    FaceCameraAnalyzer(isFrontCamera = true) { vec, h ->
-                        hint = h
-                        val now = System.currentTimeMillis()
-                        if (vec != null && captured.size < 3 && now - lastCap > 900L) {
-                            lastCap = now; captured.add(vec)
-                            if (captured.size >= 3) onSaveFaceVectors(enrollTarget, captured.toList())
-                        }
+            Text(step, fontSize = 13.sp, color = Color(0xFF7DD3FC), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1E293B))) {
+                Box(Modifier.fillMaxWidth((captured.size / 3f).coerceIn(0.06f, 1f)).fillMaxHeight().background(Color(0xFF22C55E)))
+            }
+            Text("العينات: ${captured.size}/3 • $hint", fontSize = 12.sp, color = ringColor, textAlign = TextAlign.Center)
+            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(24.dp)).border(3.dp, ringColor, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
+                if (hasCameraPerm) FaceCameraAnalyzer(true) { res ->
+                    val now = System.currentTimeMillis(); if (now - lastCap < 550L) { mode = "CAPTURED"; return@FaceCameraAnalyzer }
+                    if (!res.faceDetected) { mode = "IDLE"; hint = "لم يتم رصد وجه — قف أمام الكاميرا" }
+                    else if (!res.isLiveAndCentered || res.vector == null) { mode = "DETECTED"; hint = "تم رصد الوجه • ${res.statusHint}" }
+                    else if (captured.size < 3 && now - lastCap > 1000L) {
+                        lastCap = now; mode = "CAPTURED"; captured.add(res.vector); haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        hint = "تم التقاط العينة ${captured.size} من 3 ✓"
+                        if (captured.size >= 3) onSaveFaceVectors(enrollTarget, captured.toList())
                     }
                 } else Button(onClick = onRequestCamera) { Text("منح إذن الكاميرا") }
-                Box(Modifier.size(215.dp).border(3.dp, GoldAccent, CircleShape))
+                Box(Modifier.size(215.dp).border(4.dp, ringColor, CircleShape))
             }
             OutlinedButton(onClick = onCancelEnrollFace, modifier = Modifier.fillMaxWidth()) { Text("إلغاء") }
         }
         return
     }
-
-    var search by remember { mutableStateOf("") }
-    var filterTab by remember { mutableIntStateOf(0) }
-    val filtered = remember(roster, search, filterTab) {
-        roster.filter { p ->
-            (filterTab == 0 || (filterTab == 1 && p.type == PersonType.STUDENT) || (filterTab == 2 && p.type == PersonType.STAFF)) &&
-                (search.isBlank() || p.fullName.contains(search, true) || p.gradeClass.contains(search, true))
-        }
-    }
-
-    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    var search by remember { mutableStateOf("") }; var filterTab by remember { mutableIntStateOf(0) }; var showShiftDlg by remember { mutableStateOf(false) }
+    val filtered = remember(roster, search, filterTab) { roster.filter { p -> (filterTab == 0 || (filterTab == 1 && p.type == PersonType.STUDENT) || (filterTab == 2 && p.type == PersonType.STAFF)) && (search.isBlank() || p.fullName.contains(search, true) || p.gradeClass.contains(search, true)) } }
+    Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("تسجيل وربط الوجوه والبصمات", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color.White)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = onChangeSchool) { Text("تغيير المدرسة", fontSize = 12.sp) }
-                Button(onClick = onBackToKiosk) { Text("شاشة البوابة") }
+            Text("إدارة الوجوه والبصمات", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color.White)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { TextButton(onClick = onChangeSchool) { Text("تغيير المدرسة", fontSize = 12.sp) }; Button(onClick = onBackToKiosk) { Text("البوابة") } }
+        }
+        Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0E3B2E))) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Schedule, null, tint = GoldAccent, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("الدوام: ${config.shiftStart} إلى ${config.shiftEnd}", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.SemiBold) }
+                TextButton(onClick = { showShiftDlg = true }) { Text("تعديل الوقت", color = GoldAccent, fontSize = 12.sp) }
             }
         }
-        OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("ابحث بالاسم أو الصف...") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("الكل (${roster.size})", "الطلاب", "الكادر").forEachIndexed { idx, label ->
-                FilterChip(selected = filterTab == idx, onClick = { filterTab = idx }, label = { Text(label) })
-            }
-        }
+        OutlinedTextField(search, { search = it }, label = { Text("ابحث بالاسم أو الصف...") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("الكل (${roster.size})", "الطلاب", "الكادر").forEachIndexed { idx, l -> FilterChip(selected = filterTab == idx, onClick = { filterTab = idx }, label = { Text(l) }) } }
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(filtered) { person ->
-                val prof = profiles[person.id]
-                val hasFace = prof?.faceVectors?.isNotEmpty() == true
-                val hasFp = prof?.hasDeviceFingerprint == true || prof?.usbTemplateHex?.isNotBlank() == true
+                val prof = profiles[person.id]; val hasFace = prof?.faceVectors?.isNotEmpty() == true; val hasFp = prof?.hasDeviceFingerprint == true || prof?.usbTemplateHex?.isNotBlank() == true
                 Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF13222B))) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
@@ -99,16 +79,19 @@ fun AdminEnrollmentScreen(
                             Text("الوجه: ${if (hasFace) "مفعّل ✓" else "غير مسجّل"} • الإصبع: ${if (hasFp) "مفعّل ✓" else "غير مسجّل"}", fontSize = 11.sp, color = if (hasFace || hasFp) Color(0xFF4ADE80) else Color(0xFFFBBF24))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilledTonalIconButton(onClick = { onStartEnrollFace(person) }) {
-                                Icon(Icons.Filled.FaceRetouchingNatural, "تسجيل الوجه", tint = if (hasFace) Color(0xFF4ADE80) else Color.White)
-                            }
-                            FilledTonalIconButton(onClick = { onEnrollDeviceFingerprint(person) }) {
-                                Icon(Icons.Filled.Fingerprint, "تسجيل الإصبع", tint = if (hasFp) Color(0xFF4ADE80) else GoldAccent)
-                            }
+                            FilledTonalIconButton(onClick = { onStartEnrollFace(person) }) { Icon(Icons.Filled.FaceRetouchingNatural, "الوجه", tint = if (hasFace) Color(0xFF4ADE80) else Color.White) }
+                            FilledTonalIconButton(onClick = { onEnrollDeviceFingerprint(person) }) { Icon(Icons.Filled.Fingerprint, "الإصبع", tint = if (hasFp) Color(0xFF4ADE80) else GoldAccent) }
                         }
                     }
                 }
             }
         }
+    }
+    if (showShiftDlg) {
+        var st by remember { mutableStateOf(config.shiftStart) }; var en by remember { mutableStateOf(config.shiftEnd) }
+        AlertDialog(onDismissRequest = { showShiftDlg = false }, title = { Text("ضبط وقت الدوام اليومي") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedTextField(st, { st = it }, label = { Text("بداية الدوام (مثال 08:00)") }, singleLine = true); OutlinedTextField(en, { en = it }, label = { Text("بداية الانصراف (مثال 13:00)") }, singleLine = true) } },
+            confirmButton = { Button(onClick = { showShiftDlg = false; onSaveShift(st, en) }) { Text("حفظ") } },
+            dismissButton = { TextButton(onClick = { showShiftDlg = false }) { Text("إلغاء") } })
     }
 }

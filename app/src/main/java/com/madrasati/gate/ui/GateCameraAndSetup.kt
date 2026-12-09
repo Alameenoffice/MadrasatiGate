@@ -89,12 +89,12 @@ fun SetupSchoolScreen(
 }
 
 @Composable
-fun FaceCameraAnalyzer(isFrontCamera: Boolean, onVectorReady: (FloatArray?, String) -> Unit) {
+fun FaceCameraAnalyzer(isFrontCamera: Boolean, onResult: (com.madrasati.gate.biometric.FaceAnalysisResult) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = context as LifecycleOwner
     val scope = rememberCoroutineScope()
     val executor = remember { Executors.newSingleThreadExecutor() }
-    val latestCb by rememberUpdatedState(onVectorReady)
+    val latestCb by rememberUpdatedState(onResult)
     var lastFrame by remember { mutableLongStateOf(0L) }
     DisposableEffect(Unit) { onDispose { executor.shutdown() } }
 
@@ -109,7 +109,7 @@ fun FaceCameraAnalyzer(isFrontCamera: Boolean, onVectorReady: (FloatArray?, Stri
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
             analysis.setAnalyzer(executor) { proxy ->
                 val now = System.currentTimeMillis()
-                if (now - lastFrame < 550L) { proxy.close(); return@setAnalyzer }
+                if (now - lastFrame < 350L) { proxy.close(); return@setAnalyzer }
                 lastFrame = now
                 val raw = runCatching { proxy.toBitmap() }.getOrNull()
                 val rot = proxy.imageInfo.rotationDegrees
@@ -120,7 +120,7 @@ fun FaceCameraAnalyzer(isFrontCamera: Boolean, onVectorReady: (FloatArray?, Stri
                         raw.recycle()
                         val res = FaceRecognitionEngine.analyzeFrame(aligned)
                         aligned.recycle()
-                        withContext(Dispatchers.Main) { latestCb(if (res.isLiveAndCentered) res.vector else null, res.statusHint) }
+                        withContext(Dispatchers.Main) { latestCb(res) }
                     }
                 }
             }
