@@ -105,7 +105,7 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
                         Column(Modifier.weight(1f)) {
                             Text(person.fullName, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
                             Text("${person.roleLabel} ${person.gradeClass} ${person.sectionName}".trim(), fontSize = 11.sp, color = Color(0xFF94A3B8))
-                            Text("الوجه: ${if (hasFace) "مفعّل ✓" else "غير مسجّل"} • الإصبع: ${if (hasFp) "مفعّل ✓" else "غير مسجّل"}", fontSize = 11.sp, color = if (hasFace || hasFp) Color(0xFF4ADE80) else Color(0xFFFBBF24))
+                            Text("الوجه: ${if (hasFace) "مفعّل" else "غير مسجّل"} • الإصبع: ${if (hasFp) "مفعّل" else "غير مسجّل"}", fontSize = 11.sp, color = if (hasFace || hasFp) Color(0xFF4ADE80) else Color(0xFFFBBF24))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilledTonalIconButton(onClick = { onStartEnrollFace(person) }) { Icon(Icons.Filled.FaceRetouchingNatural, "الوجه", tint = if (hasFace) Color(0xFF4ADE80) else Color.White) }

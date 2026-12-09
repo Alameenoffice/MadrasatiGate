@@ -31,7 +31,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var repo: GateCloudRepository; private lateinit var fpManager: FingerprintGateManager
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); repo = GateCloudRepository(this); fpManager = FingerprintGateManager(this).also { it.startMonitoringUsb() }
-        setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { MaterialTheme(colorScheme = darkColorScheme(primary = EmeraldMain, secondary = GoldAccent, background = BgDark, surface = Color(0xFF13222B)), typography = com.madrasati.gate.ui.GateTypography) { MadrasatiGateRoot(repo, fpManager) } } }
+        setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { MaterialTheme(colorScheme = darkColorScheme(primary = EmeraldMain, secondary = GoldAccent, background = BgDark, surface = Color(0xFF13222B)), typography = com.madrasati.gate.ui.GateTypography) { CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.bodyMedium.copy(fontFamily = com.madrasati.gate.ui.TajawalFont)) { MadrasatiGateRoot(repo, fpManager) } } } }
     }
     override fun onDestroy() { fpManager.stopMonitoringUsb(); super.onDestroy() }
 }
@@ -50,6 +50,10 @@ private fun MadrasatiGateRoot(repo: GateCloudRepository, fpManager: FingerprintG
     val cooldownMap = remember { mutableMapOf<String, Long>() }; val usbState by fpManager.usbState.collectAsState()
     var hasCameraPerm by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
     val camLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCameraPerm = it }
+    var netTick by remember { mutableIntStateOf(0) }
+    val isOnlineFlow by remember(netTick) { GateNetworkMonitor.observeOnlineState(context) }.collectAsState(initial = GateNetworkMonitor.isOnline(context))
+    val isOnline = isOnlineFlow && GateNetworkMonitor.isOnline(context)
+    LaunchedEffect(isOnline) { if (isOnline && config.schoolId.isNotBlank()) triggerSync() }
     fun triggerSync() {
         if (config.schoolId.isBlank()) return
         scope.launch {
@@ -64,9 +68,9 @@ private fun MadrasatiGateRoot(repo: GateCloudRepository, fpManager: FingerprintG
         cooldownMap[person.id] = now
         scope.launch {
             val ev = repo.attendanceService.recordGateAttendance(config, person, method)
-            if (ev.statusCode !in setOf("ALREADY_IN", "ALREADY_DONE")) recentEvents = (listOf(ev) + recentEvents).take(25)
+            if (ev.statusCode !in setOf("ALREADY_IN", "ALREADY_DONE", "OFFLINE_ERROR")) recentEvents = (listOf(ev) + recentEvents).take(25)
             bannerEvent = ev; pendingOffline = repo.attendanceService.pendingOfflineCount()
-            if (ev.statusCode in setOf("ALREADY_IN", "ALREADY_DONE", "ERROR", "FAILED", "DENIED")) GateSoundPlayer.playError() else GateSoundPlayer.playSuccess()
+            if (ev.statusCode in setOf("ALREADY_IN", "ALREADY_DONE", "OFFLINE_ERROR", "ERROR", "FAILED", "DENIED")) GateSoundPlayer.playError() else GateSoundPlayer.playSuccess()
         }
     }
     fun triggerDirectFingerprint() {
@@ -78,10 +82,12 @@ private fun MadrasatiGateRoot(repo: GateCloudRepository, fpManager: FingerprintG
     }
     LaunchedEffect(config.schoolId) { if (config.schoolId.isNotBlank()) { triggerSync(); while (true) { kotlinx.coroutines.delay(60_000L); val sh = kotlinx.coroutines.withContext(Dispatchers.IO) { repo.rosterService.fetchSchoolShift(config.schoolId) }; if (sh != null && (sh.shiftType != config.shiftType || sh.shiftStart != config.shiftStart || sh.shiftEnd != config.shiftEnd || sh.lateGraceMinutes != config.lateGraceMinutes)) { config = config.copy(shiftType = sh.shiftType, shiftStart = sh.shiftStart, shiftEnd = sh.shiftEnd, lateGraceMinutes = sh.lateGraceMinutes); repo.store.saveConfig(config) } } } }
     Surface(Modifier.fillMaxSize(), color = BgDark) {
-        when (screen) {
+        if (!isOnline) {
+            NoInternetBlockingScreen { netTick++ }
+        } else when (screen) {
             GateScreen.SETUP -> SetupSchoolScreen(config, repo) { c, r -> config = c; roster = r; screen = GateScreen.KIOSK; triggerSync() }
             GateScreen.KIOSK -> KioskGateScreen(config, roster, profiles, recentEvents, bannerEvent, usbState.vendorLabel, usbState.connected, pendingOffline, isSyncing, hasCameraPerm, { camLauncher.launch(Manifest.permission.CAMERA) }, { registerCheckIn(it, "بصمة الوجه") }, { triggerDirectFingerprint() }, { triggerSync() }, { showPinDialog = true }, { bannerEvent = null })
-            GateScreen.ENROLL -> AdminEnrollmentScreen(config, roster, profiles, enrollTarget, hasCameraPerm, { camLauncher.launch(Manifest.permission.CAMERA) }, { enrollTarget = it }, { enrollTarget = null }, { p, vecs -> scope.launch { val ex = profiles[p.id]; profiles = repo.rosterService.saveBiometricProfile(config.schoolId, BiometricProfile(p.id, p.fullName, p.type, vecs, ex?.hasDeviceFingerprint ?: false, ex?.usbTemplateHex ?: "")); enrollTarget = null; Toast.makeText(context, if (repo.rosterService.lastCloudSyncOk) "تم حفظ بصمة الوجه (5 زوايا) سحابياً ✓ لـ ${p.fullName}" else "تم حفظ البصمة محلياً لـ ${p.fullName} (ستُرفع عند الاتصال)", Toast.LENGTH_LONG).show() } }, { p -> fpManager.authenticateBuiltIn("تفعيل بصمة الإصبع", "ربط البصمة بحساب: ${p.fullName}", { scope.launch { val ex = profiles[p.id]; profiles = repo.rosterService.saveBiometricProfile(config.schoolId, BiometricProfile(p.id, p.fullName, p.type, ex?.faceVectors ?: emptyList(), true, ex?.usbTemplateHex ?: "")); Toast.makeText(context, "تم ربط بصمة الإصبع لـ ${p.fullName}", Toast.LENGTH_SHORT).show() } }, { GateSoundPlayer.playError(); Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }) }, { triggerSync(); Toast.makeText(context, "تم تحديث وقت الدوام من إعدادات المدرسة", Toast.LENGTH_SHORT).show() }, { screen = GateScreen.SETUP }, { screen = GateScreen.KIOSK })
+            GateScreen.ENROLL -> AdminEnrollmentScreen(config, roster, profiles, enrollTarget, hasCameraPerm, { camLauncher.launch(Manifest.permission.CAMERA) }, { enrollTarget = it }, { enrollTarget = null }, { p, vecs -> scope.launch { val ex = profiles[p.id]; profiles = repo.rosterService.saveBiometricProfile(config.schoolId, BiometricProfile(p.id, p.fullName, p.type, vecs, ex?.hasDeviceFingerprint ?: false, ex?.usbTemplateHex ?: "")); enrollTarget = null; Toast.makeText(context, if (repo.rosterService.lastCloudSyncOk) "تم حفظ بصمة الوجه (5 زوايا) سحابياً لـ ${p.fullName}" else "تم حفظ البصمة محلياً لـ ${p.fullName} (ستُرفع عند الاتصال)", Toast.LENGTH_LONG).show() } }, { p -> fpManager.authenticateBuiltIn("تفعيل بصمة الإصبع", "ربط البصمة بحساب: ${p.fullName}", { scope.launch { val ex = profiles[p.id]; profiles = repo.rosterService.saveBiometricProfile(config.schoolId, BiometricProfile(p.id, p.fullName, p.type, ex?.faceVectors ?: emptyList(), true, ex?.usbTemplateHex ?: "")); Toast.makeText(context, "تم ربط بصمة الإصبع لـ ${p.fullName}", Toast.LENGTH_SHORT).show() } }, { GateSoundPlayer.playError(); Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }) }, { triggerSync(); Toast.makeText(context, "تم تحديث وقت الدوام من إعدادات المدرسة", Toast.LENGTH_SHORT).show() }, { screen = GateScreen.SETUP }, { screen = GateScreen.KIOSK })
         }
     }
     if (showPinDialog) {

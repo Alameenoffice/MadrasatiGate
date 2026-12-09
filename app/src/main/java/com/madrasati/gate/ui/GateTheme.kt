@@ -1,11 +1,18 @@
 package com.madrasati.gate.ui
 
 import androidx.compose.material3.Typography
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.*
 import com.madrasati.gate.R
 
-val TajawalFont = FontFamily(Font(R.font.tajawal))
+val TajawalFont = FontFamily(
+    Font(R.font.tajawal_regular, FontWeight.Light),
+    Font(R.font.tajawal_regular, FontWeight.Normal),
+    Font(R.font.tajawal_medium, FontWeight.Medium),
+    Font(R.font.tajawal_bold, FontWeight.SemiBold),
+    Font(R.font.tajawal_bold, FontWeight.Bold),
+    Font(R.font.tajawal_extrabold, FontWeight.ExtraBold),
+    Font(R.font.tajawal_extrabold, FontWeight.Black)
+)
 private val baseTypo = Typography()
 
 val GateTypography = Typography(
