@@ -45,11 +45,12 @@ class GateRosterService(private val store: GateLocalAndHttp) {
                 ?: runCatching { JSONObject(settingsRaw).optString("schoolName").ifBlank { sid } }.getOrDefault(sid)
 
             val cur = store.loadConfig()
-            store.saveConfig(cur.copy(schoolId = sid, schoolName = schoolName))
+            val sh = fetchSchoolShift(sid)
+            store.saveConfig(cur.copy(schoolId = sid, schoolName = schoolName, shiftType = sh?.shiftType ?: cur.shiftType, shiftStart = sh?.shiftStart ?: cur.shiftStart, shiftEnd = sh?.shiftEnd ?: cur.shiftEnd, lateGraceMinutes = sh?.lateGraceMinutes ?: cur.lateGraceMinutes))
             Result.success(schoolName to fetchRosterInternal(sid))
         }
 
-    suspend fun syncAllFromCloud(schoolId: String): Triple<List<GatePerson>, Map<String, BiometricProfile>, Pair<String, String>?> =
+    suspend fun syncAllFromCloud(schoolId: String): Triple<List<GatePerson>, Map<String, BiometricProfile>, SchoolShiftSync?> =
         withContext(Dispatchers.IO) {
             val sid = GateRegistryResolver.resolve(store, schoolId)?.schoolId ?: store.sanitizeSchoolId(schoolId)
             val roster = fetchRosterInternal(sid)
@@ -61,13 +62,30 @@ class GateRosterService(private val store: GateLocalAndHttp) {
             store.parseProfilesJson(profRaw).forEach { (k, v) -> cloudTimes[k] = maxOf(cloudTimes[k] ?: 0L, v.updatedAt); if (merged[k] == null || v.updatedAt >= merged[k]!!.updatedAt) merged[k] = v }
             merged.values.forEach { p -> if (p.updatedAt > (cloudTimes[p.personId] ?: 0L)) store.httpWrite("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles_map/${store.sanitizeSchoolId(p.personId)}.json", "PUT", p.toJson().toString()) }
             store.saveCachedProfiles(merged)
-            val shiftRaw = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/school_shift_schedule.json").orEmpty()
-            val shift = runCatching {
-                val o = JSONObject(shiftRaw); val st = o.optString("shiftStart", "")
-                if (st.isNotBlank()) st to o.optString("shiftEnd", "13:00").ifBlank { "13:00" } else null
-            }.getOrNull()
+            val shift = fetchSchoolShift(sid)
             Triple(roster, merged, shift)
         }
+
+
+    fun fetchSchoolShift(schoolId: String): SchoolShiftSync? {
+        val sid = GateRegistryResolver.resolve(store, schoolId)?.schoolId ?: store.sanitizeSchoolId(schoolId)
+        if (sid.isBlank()) return null
+        val raw = store.unwrapPayloadJson(store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/school_shift_schedule.json"))
+        if (raw.isBlank() || raw == "null") return null
+        return runCatching {
+            val o = JSONObject(raw)
+            if (!o.has("shiftStart") && !o.has("shiftType") && !o.has("isConfigured")) return@runCatching null
+            val rawType = o.optString("shiftType", "morning").trim().lowercase()
+            val isEv = rawType == "evening" || rawType.contains("مسائ")
+            val type = if (isEv) "evening" else "morning"
+            val defSt = if (isEv) "13:00" else "08:00"
+            val defEn = if (isEv) "17:30" else "12:30"
+            val st = o.optString("shiftStart", defSt).trim().ifBlank { defSt }
+            val en = o.optString("shiftEnd", defEn).trim().ifBlank { defEn }
+            val grace = o.optInt("lateGraceMinutes", 15).coerceIn(0, 180)
+            SchoolShiftSync(type, st, en, grace)
+        }.getOrNull()
+    }
 
     private fun parseUsersObjects(rawHttp: String): List<JSONObject> {
         val list = mutableListOf<JSONObject>()

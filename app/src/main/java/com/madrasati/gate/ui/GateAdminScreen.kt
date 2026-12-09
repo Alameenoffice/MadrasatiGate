@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.*
 import com.madrasati.gate.data.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<String, BiometricProfile>, enrollTarget: GatePerson?, hasCameraPerm: Boolean, onRequestCamera: () -> Unit, onStartEnrollFace: (GatePerson) -> Unit, onCancelEnrollFace: () -> Unit, onSaveFaceVectors: (GatePerson, List<FloatArray>) -> Unit, onEnrollDeviceFingerprint: (GatePerson) -> Unit, onSaveShift: (String, String) -> Unit, onChangeSchool: () -> Unit, onBackToKiosk: () -> Unit) {
+fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<String, BiometricProfile>, enrollTarget: GatePerson?, hasCameraPerm: Boolean, onRequestCamera: () -> Unit, onStartEnrollFace: (GatePerson) -> Unit, onCancelEnrollFace: () -> Unit, onSaveFaceVectors: (GatePerson, List<FloatArray>) -> Unit, onEnrollDeviceFingerprint: (GatePerson) -> Unit, onRefreshShift: () -> Unit, onChangeSchool: () -> Unit, onBackToKiosk: () -> Unit) {
     if (enrollTarget != null) {
         val steps = remember { com.madrasati.gate.biometric.FacePoseStep.values().toList() }
         val captured = remember(enrollTarget.id) { mutableStateListOf<FloatArray>() }
@@ -67,12 +67,12 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
         }
         return
     }
-    var search by remember { mutableStateOf("") }; var filterTab by remember { mutableIntStateOf(0) }; var showShiftDlg by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }; var filterTab by remember { mutableIntStateOf(0) }
     val filtered = remember(roster, search, filterTab) { roster.filter { p -> (filterTab == 0 || (filterTab == 1 && p.type == PersonType.STUDENT) || (filterTab == 2 && p.type == PersonType.STAFF)) && (search.isBlank() || p.fullName.contains(search, true) || p.gradeClass.contains(search, true)) } }
     Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("إدارة الوجوه والبصمات", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color.White)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { TextButton(onClick = onChangeSchool) { Text("تغيير المدرسة", fontSize = 12.sp) }; Button(onClick = onBackToKiosk) { Text("البوابة") } }
+            Text("إدارة الوجوه والبصمات", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { TextButton(onClick = onChangeSchool, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("تغيير المدرسة", fontSize = 11.5.sp, maxLines = 1, softWrap = false) }; Button(onClick = onBackToKiosk, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) { Text("البوابة", maxLines = 1, softWrap = false) } }
         }
         val faceCnt = profiles.values.count { it.faceVectors.isNotEmpty() }
         val fpCnt = profiles.values.count { it.hasDeviceFingerprint || it.usbTemplateHex.isNotBlank() }
@@ -87,9 +87,12 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
             }
         }
         Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0E3B2E))) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Filled.Schedule, null, tint = GoldAccent, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("الدوام: ${config.shiftStart} إلى ${config.shiftEnd}", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.SemiBold) }
-                TextButton(onClick = { showShiftDlg = true }) { Text("تعديل الوقت", color = GoldAccent, fontSize = 12.sp) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Schedule, null, tint = GoldAccent, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
+                    Column { Text("دوام ${config.shiftTypeArabic}: ${config.shiftStart} إلى ${config.shiftEnd}", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold); Text("مُستقدم تلقائياً من إعدادات المدرسة", fontSize = 10.5.sp, color = Color(0xFFA7F3D0)) }
+                }
+                TextButton(onClick = onRefreshShift) { Text("تحديث", color = GoldAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
             }
         }
         OutlinedTextField(search, { search = it }, label = { Text("ابحث بالاسم أو الصف...") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -112,12 +115,5 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
                 }
             }
         }
-    }
-    if (showShiftDlg) {
-        var st by remember { mutableStateOf(config.shiftStart) }; var en by remember { mutableStateOf(config.shiftEnd) }
-        AlertDialog(onDismissRequest = { showShiftDlg = false }, title = { Text("ضبط وقت الدوام اليومي") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedTextField(st, { st = it }, label = { Text("بداية الدوام (مثال 08:00)") }, singleLine = true); OutlinedTextField(en, { en = it }, label = { Text("بداية الانصراف (مثال 13:00)") }, singleLine = true) } },
-            confirmButton = { Button(onClick = { showShiftDlg = false; onSaveShift(st, en) }) { Text("حفظ") } },
-            dismissButton = { TextButton(onClick = { showShiftDlg = false }) { Text("إلغاء") } })
     }
 }

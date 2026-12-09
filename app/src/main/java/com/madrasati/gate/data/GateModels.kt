@@ -64,5 +64,9 @@ data class GateCheckInEvent(
 
 data class GateConfig(
     val schoolId: String = "", val schoolName: String = "", val adminPin: String = "1234",
-    val shiftStart: String = "08:00", val shiftEnd: String = "13:00", val lateGraceMinutes: Int = 15
-)
+    val shiftType: String = "morning", val shiftStart: String = "08:00", val shiftEnd: String = "12:30", val lateGraceMinutes: Int = 15
+) {
+    val shiftTypeArabic: String get() = if (shiftType.equals("evening", true)) "مسائي" else "صباحي"
+}
+
+data class SchoolShiftSync(val shiftType: String, val shiftStart: String, val shiftEnd: String, val lateGraceMinutes: Int)

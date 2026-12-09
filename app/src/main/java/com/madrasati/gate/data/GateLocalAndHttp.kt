@@ -20,6 +20,7 @@ class GateLocalAndHttp(context: Context) {
         schoolId = prefs.getString("school_id", "") ?: "",
         schoolName = prefs.getString("school_name", "") ?: "",
         adminPin = prefs.getString("admin_pin", "1234") ?: "1234",
+        shiftType = prefs.getString("shift_type", "morning") ?: "morning",
         shiftStart = prefs.getString("shift_start", "08:00") ?: "08:00",
         shiftEnd = prefs.getString("shift_end", "13:00") ?: "13:00",
         lateGraceMinutes = prefs.getInt("late_grace", 15)
@@ -27,7 +28,7 @@ class GateLocalAndHttp(context: Context) {
 
     fun saveConfig(cfg: GateConfig) {
         prefs.edit().putString("school_id", cfg.schoolId.trim()).putString("school_name", cfg.schoolName.trim())
-            .putString("admin_pin", cfg.adminPin.trim().ifBlank { "1234" }).putString("shift_start", cfg.shiftStart)
+            .putString("admin_pin", cfg.adminPin.trim().ifBlank { "1234" }).putString("shift_type", cfg.shiftType.ifBlank { "morning" }).putString("shift_start", cfg.shiftStart)
             .putString("shift_end", cfg.shiftEnd).putInt("late_grace", cfg.lateGraceMinutes).apply()
     }
 

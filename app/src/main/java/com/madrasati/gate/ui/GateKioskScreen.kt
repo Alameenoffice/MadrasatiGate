@@ -47,7 +47,7 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
                     Text(config.schoolName.ifBlank { config.schoolId }, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(if (pendingOffline == 0) Color(0xFF4ADE80) else GoldAccent))
-                        Text("الدوام ${config.shiftStart} - ${config.shiftEnd}", fontSize = 11.sp, color = Color(0xFFA7F3D0))
+                        Text("دوام ${config.shiftTypeArabic} • ${config.shiftStart} - ${config.shiftEnd}", fontSize = 11.sp, color = Color(0xFFA7F3D0), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (nowClock.isNotBlank()) Surface(shape = RoundedCornerShape(6.dp), color = Color.Black.copy(0.28f)) { Text(nowClock, Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold) }
                         if (pendingOffline > 0) Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFB45309)) { Text("أوفلاين $pendingOffline", Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 10.sp, color = Color.White) }
                     }
