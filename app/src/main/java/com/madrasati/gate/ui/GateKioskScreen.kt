@@ -79,7 +79,7 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
                     Text(if (checkoutOpen) "بوابة الانصراف مفتوحة" else "بوابة الحضور الذكية • التعرّف التلقائي", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
             }
-            AnimatedVisibility(bannerEvent != null, Modifier.align(Alignment.TopCenter).padding(12.dp).fillMaxWidth(), enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut() + slideOutVertically { -it / 2 }) {
+            androidx.compose.animation.AnimatedVisibility(bannerEvent != null, Modifier.align(Alignment.TopCenter).padding(12.dp).fillMaxWidth(), enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut() + slideOutVertically { -it / 2 }) {
                 bannerEvent?.let { ev ->
                     val isWarn = ev.statusCode in setOf("ALREADY_IN", "ALREADY_DONE")
                     Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = if (isWarn) Color(0xFFB45309) else EmeraldMain)) {
