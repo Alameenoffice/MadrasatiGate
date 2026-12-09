@@ -69,7 +69,7 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
                 else {
                     val m = FaceRecognitionEngine.findBestMatch(res.vector, profiles.values); val person = m?.let { rosterById[it.profile.personId] }
                     if (person != null) { ringState = "MATCH"; liveHint = "مرحباً ${person.fullName} ✓"; holdUntil = now + 2200L; onFaceMatched(person) }
-                    else { ringState = "UNKNOWN"; liveHint = "وجه غير مسجّل — فعّله من الإدارة"; holdUntil = now + 2200L; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                    else { ringState = "UNKNOWN"; com.madrasati.gate.GateSoundPlayer.playError(); liveHint = "وجه غير مسجّل — فعّله من الإدارة"; holdUntil = now + 2200L; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                 }
             } else Button(onClick = onRequestCamera) { Text("تفعيل الكاميرا لبصمة الوجه") }
             GateScannerOverlay(ringColor, ringState == "SCAN")
