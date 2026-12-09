@@ -1,5 +1,4 @@
 package com.madrasati.gate.ui
-
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -22,50 +21,133 @@ import com.madrasati.gate.data.*
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.*
-
 @Composable
 fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<String, BiometricProfile>, recentEvents: List<GateCheckInEvent>, bannerEvent: GateCheckInEvent?, usbLabel: String, usbConnected: Boolean, pendingOffline: Int, isSyncing: Boolean, hasCameraPerm: Boolean, onRequestCamera: () -> Unit, onFaceMatched: (GatePerson) -> Unit, onOpenFingerprintTest: () -> Unit, onSyncNow: () -> Unit, onOpenAdmin: () -> Unit, onDismissBanner: () -> Unit) {
-    var liveHint by remember { mutableStateOf("قف أمام الكاميرا لتسجيل حضورك") }
-    var ringState by remember { mutableStateOf("IDLE") }
-    var holdUntil by remember { mutableLongStateOf(0L) }
-    var candId by remember { mutableStateOf("") }; var unknownStreak by remember { mutableIntStateOf(0) }
-    var nowClock by remember { mutableStateOf("") }
-    val haptic = LocalHapticFeedback.current
-    val rosterById = remember(roster) { roster.associateBy { it.id } }
-    val checkoutOpen = remember(nowClock, config) { GateDailyLedger.isCheckoutOpen(config) }
-    val ringColor by animateColorAsState(when (ringState) { "SCAN" -> Color(0xFF38BDF8); "MATCH" -> Color(0xFF22C55E); "WARN" -> GoldAccent; "UNKNOWN" -> Color(0xFFF87171); else -> Color(0xFF34D399) }, label = "ring")
-    LaunchedEffect(Unit) { val fmt = SimpleDateFormat("HH:mm:ss", Locale.US); while (true) { nowClock = fmt.format(Date()); delay(1000L) } }
-    LaunchedEffect(bannerEvent?.id) {
-        if (bannerEvent != null) {
-            ringState = when (bannerEvent.statusCode) { "OFFLINE_ERROR" -> "UNKNOWN"; "ALREADY_IN", "ALREADY_DONE" -> "WARN"; else -> "MATCH" }
-            holdUntil = System.currentTimeMillis() + 3000L; haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            delay(3500L); onDismissBanner()
-        }
+  var liveHint by remember { mutableStateOf("قف أمام الكاميرا لتسجيل حضورك") }
+  var ringState by remember { mutableStateOf("IDLE") }; var holdUntil by remember { mutableLongStateOf(0L) }
+  var candId by remember { mutableStateOf("") }; var unknownStreak by remember { mutableIntStateOf(0) }
+  var nowClock by remember { mutableStateOf("") }; val haptic = LocalHapticFeedback.current
+  val rosterById = remember(roster) { roster.associateBy { it.id } }
+  val checkoutOpen = remember(nowClock, config) { GateDailyLedger.isCheckoutOpen(config) }
+  val ringColor by animateColorAsState(when (ringState) { "SCAN" -> Color(0xFF38BDF8); "MATCH" -> Color(0xFF22C55E); "WARN" -> GoldAccent; "UNKNOWN" -> Color(0xFFF87171); else -> Color(0xFF34D399) }, label = "ring")
+  LaunchedEffect(Unit) { val fmt = SimpleDateFormat("HH:mm:ss", Locale.US); while (true) { nowClock = fmt.format(Date()); delay(1000L) } }
+  LaunchedEffect(bannerEvent?.id) {
+    if (bannerEvent != null) {
+      ringState = when (bannerEvent.statusCode) { "OFFLINE_ERROR" -> "UNKNOWN"; "ALREADY_IN", "ALREADY_DONE" -> "WARN"; else -> "MATCH" }
+      holdUntil = System.currentTimeMillis() + 3000L; haptic.performHapticFeedback(HapticFeedbackType.LongPress); delay(3500L); onDismissBanner()
     }
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF071318), BgDark))).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.horizontalGradient(listOf(Color(0xFF064E3B), Color(0xFF0D2A33)))).border(1.dp, Color(0xFF10B981).copy(0.32f), RoundedCornerShape(20.dp)).padding(12.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(config.schoolName.ifBlank { config.schoolId }, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF4ADE80)))
-                            Text("مزامنة سحابية لحظية", fontSize = 10.5.sp, color = Color(0xFFA7F3D0), fontWeight = FontWeight.Medium)
-                        }
-                    }
-                    Surface(onClick = onSyncNow, enabled = !isSyncing, shape = RoundedCornerShape(12.dp), color = Color.White.copy(0.11f), border = BorderStroke(1.dp, Color.White.copy(0.16f))) {
-                        Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) { ModernSyncGlyph(Color(0xFFE2E8F0), isSyncing) }
-                    }
-                    Surface(onClick = onOpenAdmin, shape = RoundedCornerShape(12.dp), color = Color(0xFFF59E0B).copy(0.16f), border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(0.42f))) {
-                        Row(Modifier.height(38.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ModernAdminGlyph(Color(0xFFFBBF24), 16.dp)
-                            Text("الإدارة", fontSize = 12.5.sp, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(0.24f)).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("دوام ${config.shiftTypeArabic} • ${config.shiftStart} - ${config.shiftEnd}", fontSize = 11.5.sp, color = Color(0xFFD1FAE5), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (nowClock.isNotBlank()) Text(nowClock, fontSize = 12.sp, color = Color(0xFFFDE68A), fontWeight = FontWeight.ExtraBold)
-                }
+  }
+  Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF071318), BgDark))).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brush.horizontalGradient(listOf(Color(0xFF064E3B), Color(0xFF0D2A33)))).border(1.dp, Color(0xFF10B981).copy(0.32f), RoundedCornerShape(20.dp)).padding(12.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(config.schoolName.ifBlank { config.schoolId }, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+              Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF4ADE80)))
+              Text("مزامنة سحابية لحظية", fontSize = 10.5.sp, color = Color(0xFFA7F3D0), fontWeight = FontWeight.Medium)
             }
+          }
+          Surface(onClick = onSyncNow, enabled = !isSyncing, shape = RoundedCornerShape(12.dp), color = Color.White.copy(0.11f), border = BorderStroke(1.dp, Color.White.copy(0.16f))) {
+            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) { ModernSyncGlyph(Color(0xFFE2E8F0), isSyncing) }
+          }
+          Surface(onClick = onOpenAdmin, shape = RoundedCornerShape(12.dp), color = Color(0xFFF59E0B).copy(0.16f), border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(0.42f))) {
+            Row(Modifier.height(38.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              ModernAdminGlyph(Color(0xFFFBBF24), 16.dp)
+              Text("الإدارة", fontSize = 12.5.sp, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+          }
         }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(0.24f)).padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Text("دوام ${config.shiftTypeArabic} • ${config.shiftStart} - ${config.shiftEnd}", fontSize = 11.5.sp, color = Color(0xFFD1FAE5), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          if (nowClock.isNotBlank()) Text(nowClock, fontSize = 12.sp, color = Color(0xFFFDE68A), fontWeight = FontWeight.ExtraBold)
+        }
+      }
+    }
+    Box(Modifier.fillMaxWidth().weight(1.15f).clip(RoundedCornerShape(26.dp)).border(2.dp, ringColor.copy(0.75f), RoundedCornerShape(26.dp)).background(Color(0xFF040A0D)), contentAlignment = Alignment.Center) {
+      if (hasCameraPerm) FaceCameraAnalyzer(true) { res ->
+        val now = System.currentTimeMillis(); if (now < holdUntil) return@FaceCameraAnalyzer
+        if (!res.faceDetected) { ringState = "IDLE"; liveHint = "قف أمام الكاميرا لتسجيل حضورك" }
+        else if (!res.isLiveAndCentered || res.vector == null) { ringState = "SCAN"; liveHint = "جارٍ التحليل • ${res.statusHint}" }
+        else {
+          val m = FaceRecognitionEngine.findBestMatch(res.vector, profiles.values); val person = m?.let { rosterById[it.profile.personId] }
+          if (person != null && m != null) {
+            unknownStreak = 0
+            if (m.similarity >= 0.68f || candId == person.id) { candId = ""; ringState = "MATCH"; liveHint = "مرحباً ${person.fullName}"; holdUntil = now + 2200L; onFaceMatched(person) }
+            else { candId = person.id; ringState = "SCAN"; liveHint = "جارٍ التحقق من الهوية..." }
+          } else {
+            candId = ""; unknownStreak += 1
+            if (unknownStreak >= 3) { unknownStreak = 0; ringState = "UNKNOWN"; com.madrasati.gate.GateSoundPlayer.playError(); liveHint = "وجه غير مسجّل — فعّله من الإدارة"; holdUntil = now + 2200L; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+            else { ringState = "SCAN"; liveHint = "جارٍ مطابقة الملامح..." }
+          }
+        }
+      } else Button(onClick = onRequestCamera) { Text("تفعيل الكاميرا لبصمة الوجه") }
+      GateScannerOverlay(ringColor, ringState == "SCAN")
+      if (bannerEvent == null) Surface(Modifier.align(Alignment.TopCenter).padding(12.dp), shape = RoundedCornerShape(20.dp), color = Color.Black.copy(0.62f), border = BorderStroke(1.dp, (if (checkoutOpen) Color(0xFF38BDF8) else Color(0xFF34D399)).copy(0.5f))) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Box(Modifier.size(7.dp).clip(CircleShape).background(if (checkoutOpen) Color(0xFF38BDF8) else Color(0xFF4ADE80)))
+          Text(if (checkoutOpen) "بوابة الانصراف مفتوحة" else "بوابة الحضور الذكية • التعرّف التلقائي", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+        }
+      }
+      androidx.compose.animation.AnimatedVisibility(bannerEvent != null, Modifier.align(Alignment.TopCenter).padding(12.dp).fillMaxWidth(), enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut() + slideOutVertically { -it / 2 }) {
+        bannerEvent?.let { ev ->
+          val k = when (ev.statusCode) { "OFFLINE_ERROR" -> "ERROR"; "ALREADY_IN", "ALREADY_DONE" -> "WARN"; else -> "SUCCESS" }
+          val bg = when (k) { "ERROR" -> Color(0xFF7F1D1D); "WARN" -> Color(0xFF78350F); else -> Color(0xFF065F46) }
+          val br = when (k) { "ERROR" -> Color(0xFFF87171); "WARN" -> Color(0xFFFBBF24); else -> Color(0xFF34D399) }
+          Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = bg.copy(0.95f)), border = BorderStroke(1.dp, br.copy(0.65f))) {
+            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+              ModernStatusGlyph(k, 38.dp)
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(ev.person.fullName, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
+                Text("${ev.statusArabic} • ${ev.methodLabel} • ${ev.timeText}", fontSize = 11.5.sp, color = Color(0xFFFEF3C7))
+              }
+            }
+          }
+        }
+      }
+      Surface(Modifier.align(Alignment.BottomCenter).padding(12.dp), shape = RoundedCornerShape(16.dp), color = Color.Black.copy(0.76f), border = BorderStroke(1.dp, ringColor.copy(0.45f))) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (ringState == "MATCH") ModernStatusGlyph("SUCCESS", 20.dp)
+          else if (ringState == "UNKNOWN") ModernStatusGlyph("ERROR", 20.dp)
+          else Box(Modifier.size(8.dp).clip(CircleShape).background(ringColor))
+          Text(liveHint, color = if (ringState == "UNKNOWN") Color(0xFFFCA5A5) else if (ringState == "SCAN") Color(0xFF7DD3FC) else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        }
+      }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Surface(onClick = onOpenFingerprintTest, modifier = Modifier.weight(1.1f).height(66.dp), shape = RoundedCornerShape(18.dp), color = GoldAccent) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(0.14f)), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Fingerprint, null, tint = Color(0xFF0F172A), modifier = Modifier.size(22.dp)) }
+          Column { Text("بصمة تلقائية", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = Color(0xFF0F172A)); Text("اضغط للمسح الفوري", fontSize = 10.5.sp, color = Color(0xFF1E293B)) }
+        }
+      }
+      Surface(modifier = Modifier.weight(1f).height(66.dp), shape = RoundedCornerShape(18.dp), color = Color(0xFF13222B), border = BorderStroke(1.dp, if (usbConnected) Color(0xFF4ADE80) else Color.White.copy(0.14f))) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Box(Modifier.size(9.dp).clip(CircleShape).background(if (usbConnected) Color(0xFF4ADE80) else Color(0xFF64748B)))
+          Text(usbLabel, fontSize = 11.sp, color = if (usbConnected) Color(0xFFD1FAE5) else Color(0xFFCBD5E1), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+      }
+    }
+    Text("آخر حركات البوابة اليوم", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF94A3B8))
+    if (recentEvents.isEmpty()) {
+      Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF13222B))) {
+        Text("بانتظار أول عملية حضور أو انصراف اليوم...", Modifier.fillMaxWidth().padding(18.dp), color = Color(0xFF64748B), fontSize = 12.5.sp, textAlign = TextAlign.Center)
+      }
+    } else {
+      LazyColumn(Modifier.weight(0.55f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(recentEvents, key = { it.id }) { ev ->
+          Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF13222B))) {
+            Row(Modifier.fillMaxWidth().padding(11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              ModernStatusGlyph(if (ev.statusCode == "LATE") "WARN" else "SUCCESS", 32.dp)
+              Column(Modifier.weight(1f)) {
+                Text(ev.person.fullName, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = Color.White)
+                Text("${ev.statusArabic} • ${ev.methodLabel}", fontSize = 11.sp, color = Color(0xFF94A3B8))
+              }
+              Text(ev.timeText, fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp, color = Color(0xFF6EE7B7))
+            }
+          }
+        }
+      }
+    }
+  }
+}

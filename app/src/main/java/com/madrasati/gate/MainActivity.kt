@@ -53,7 +53,6 @@ private fun MadrasatiGateRoot(repo: GateCloudRepository, fpManager: FingerprintG
     var netTick by remember { mutableIntStateOf(0) }
     val isOnlineFlow by remember(netTick) { GateNetworkMonitor.observeOnlineState(context) }.collectAsState(initial = GateNetworkMonitor.isOnline(context))
     val isOnline = isOnlineFlow && GateNetworkMonitor.isOnline(context)
-    LaunchedEffect(isOnline) { if (isOnline && config.schoolId.isNotBlank()) triggerSync() }
     fun triggerSync() {
         if (config.schoolId.isBlank()) return
         scope.launch {
@@ -80,6 +79,7 @@ private fun MadrasatiGateRoot(repo: GateCloudRepository, fpManager: FingerprintG
         else if (fpList.size > 1) showFpPicker = true
         else { GateSoundPlayer.playError(); Toast.makeText(context, "فعّل بصمة الإصبع من الإدارة أولاً أو وصّل قارئ USB", Toast.LENGTH_LONG).show() }
     }
+    LaunchedEffect(isOnline) { if (isOnline && config.schoolId.isNotBlank()) triggerSync() }
     LaunchedEffect(config.schoolId) { if (config.schoolId.isNotBlank()) { triggerSync(); while (true) { kotlinx.coroutines.delay(60_000L); val sh = kotlinx.coroutines.withContext(Dispatchers.IO) { repo.rosterService.fetchSchoolShift(config.schoolId) }; if (sh != null && (sh.shiftType != config.shiftType || sh.shiftStart != config.shiftStart || sh.shiftEnd != config.shiftEnd || sh.lateGraceMinutes != config.lateGraceMinutes)) { config = config.copy(shiftType = sh.shiftType, shiftStart = sh.shiftStart, shiftEnd = sh.shiftEnd, lateGraceMinutes = sh.lateGraceMinutes); repo.store.saveConfig(config) } } } }
     Surface(Modifier.fillMaxSize(), color = BgDark) {
         if (!isOnline) {
