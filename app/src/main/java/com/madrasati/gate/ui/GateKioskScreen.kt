@@ -26,6 +26,7 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
     var liveHint by remember { mutableStateOf("قف أمام الكاميرا لتسجيل حضورك") }
     var ringState by remember { mutableStateOf("IDLE") }
     var holdUntil by remember { mutableLongStateOf(0L) }
+    var candId by remember { mutableStateOf("") }; var unknownStreak by remember { mutableIntStateOf(0) }
     var nowClock by remember { mutableStateOf("") }
     val haptic = LocalHapticFeedback.current
     val rosterById = remember(roster) { roster.associateBy { it.id } }
@@ -68,8 +69,15 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
                 else if (!res.isLiveAndCentered || res.vector == null) { ringState = "SCAN"; liveHint = "جارٍ التحليل • ${res.statusHint}" }
                 else {
                     val m = FaceRecognitionEngine.findBestMatch(res.vector, profiles.values); val person = m?.let { rosterById[it.profile.personId] }
-                    if (person != null) { ringState = "MATCH"; liveHint = "مرحباً ${person.fullName} ✓"; holdUntil = now + 2200L; onFaceMatched(person) }
-                    else { ringState = "UNKNOWN"; com.madrasati.gate.GateSoundPlayer.playError(); liveHint = "وجه غير مسجّل — فعّله من الإدارة"; holdUntil = now + 2200L; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                    if (person != null && m != null) {
+                        unknownStreak = 0
+                        if (m.similarity >= 0.68f || candId == person.id) { candId = ""; ringState = "MATCH"; liveHint = "مرحباً ${person.fullName} ✓"; holdUntil = now + 2200L; onFaceMatched(person) }
+                        else { candId = person.id; ringState = "SCAN"; liveHint = "جارٍ التحقق من الهوية..." }
+                    } else {
+                        candId = ""; unknownStreak += 1
+                        if (unknownStreak >= 3) { unknownStreak = 0; ringState = "UNKNOWN"; com.madrasati.gate.GateSoundPlayer.playError(); liveHint = "وجه غير مسجّل — فعّله من الإدارة"; holdUntil = now + 2200L; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                        else { ringState = "SCAN"; liveHint = "جارٍ مطابقة الملامح..." }
+                    }
                 }
             } else Button(onClick = onRequestCamera) { Text("تفعيل الكاميرا لبصمة الوجه") }
             GateScannerOverlay(ringColor, ringState == "SCAN")

@@ -22,34 +22,48 @@ import com.madrasati.gate.data.*
 @Composable
 fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<String, BiometricProfile>, enrollTarget: GatePerson?, hasCameraPerm: Boolean, onRequestCamera: () -> Unit, onStartEnrollFace: (GatePerson) -> Unit, onCancelEnrollFace: () -> Unit, onSaveFaceVectors: (GatePerson, List<FloatArray>) -> Unit, onEnrollDeviceFingerprint: (GatePerson) -> Unit, onSaveShift: (String, String) -> Unit, onChangeSchool: () -> Unit, onBackToKiosk: () -> Unit) {
     if (enrollTarget != null) {
+        val steps = remember { com.madrasati.gate.biometric.FacePoseStep.values().toList() }
         val captured = remember(enrollTarget.id) { mutableStateListOf<FloatArray>() }
-        var hint by remember { mutableStateOf("ضع وجه ${enrollTarget.fullName} داخل الدائرة لبدء الالتقاط") }
-        var mode by remember { mutableStateOf("IDLE") }
-        var lastCap by remember { mutableLongStateOf(0L) }
+        var completed by remember(enrollTarget.id) { mutableStateOf(emptySet<com.madrasati.gate.biometric.FacePoseStep>()) }
+        var stepIdx by remember(enrollTarget.id) { mutableIntStateOf(0) }
+        var holdFrames by remember(enrollTarget.id) { mutableIntStateOf(0) }
+        var liveYaw by remember { mutableFloatStateOf(0f) }
+        var livePitch by remember { mutableFloatStateOf(0f) }
+        var faceSeen by remember { mutableStateOf(false) }
+        var hint by remember(enrollTarget.id) { mutableStateOf(steps[0].hint) }
+        var saving by remember(enrollTarget.id) { mutableStateOf(false) }
         val haptic = LocalHapticFeedback.current
-        val ringColor by animateColorAsState(when (mode) { "CAPTURED" -> Color(0xFF22C55E); "DETECTED" -> Color(0xFF38BDF8); else -> GoldAccent }, label = "enRing")
-        val step = when (captured.size) { 0 -> "اللقطة 1/3: انظر مباشرةً إلى الكاميرا"; 1 -> "اللقطة 2/3: أمل رأسك قليلاً لليمين أو اليسار"; else -> "اللقطة 3/3: ثبّت وجهك لإتمام التسجيل" }
+        val curStep = steps[stepIdx.coerceIn(0, steps.lastIndex)]
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("تسجيل بصمة الوجه: ${enrollTarget.fullName}", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
-            Text(step, fontSize = 13.sp, color = Color(0xFF7DD3FC), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1E293B))) {
-                Box(Modifier.fillMaxWidth((captured.size / 3f).coerceIn(0.06f, 1f)).fillMaxHeight().background(Color(0xFF22C55E)))
+            Text("تسجيل بصمة الوجه (5 زوايا): ${enrollTarget.fullName}", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color.White, textAlign = TextAlign.Center)
+            Text(if (saving) "جارٍ حفظ البصمة في السحابة..." else "${curStep.title} • ${curStep.hint}", fontSize = 13.5.sp, color = if (saving) Color(0xFF4ADE80) else Color(0xFF7DD3FC), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                steps.forEach { st -> Box(Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(6.dp)).background(when { st in completed -> Color(0xFF22C55E); st == curStep -> Color(0xFF38BDF8); else -> Color(0xFF1E293B) })) }
             }
-            Text("العينات: ${captured.size}/3 • $hint", fontSize = 12.sp, color = ringColor, textAlign = TextAlign.Center)
-            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(24.dp)).border(3.dp, ringColor, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-                if (hasCameraPerm) FaceCameraAnalyzer(true) { res ->
-                    val now = System.currentTimeMillis(); if (now - lastCap < 550L) { mode = "CAPTURED"; return@FaceCameraAnalyzer }
-                    if (!res.faceDetected) { mode = "IDLE"; hint = "لم يتم رصد وجه — قف أمام الكاميرا" }
-                    else if (!res.isLiveAndCentered || res.vector == null) { mode = "DETECTED"; hint = "تم رصد الوجه • ${res.statusHint}" }
-                    else if (captured.size < 3 && now - lastCap > 1000L) {
-                        lastCap = now; mode = "CAPTURED"; captured.add(res.vector); haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        hint = "تم التقاط العينة ${captured.size} من 3 ✓"
-                        if (captured.size >= 3) onSaveFaceVectors(enrollTarget, captured.toList())
-                    }
+            Text(hint, fontSize = 12.sp, color = if (holdFrames > 0) Color(0xFF4ADE80) else GoldAccent, textAlign = TextAlign.Center)
+            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(24.dp)).border(2.5.dp, if (holdFrames > 0) Color(0xFF22C55E) else Color(0xFF38BDF8), RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
+                if (hasCameraPerm) FaceCameraAnalyzer(true, forEnrollment = true) { res ->
+                    if (saving) return@FaceCameraAnalyzer
+                    faceSeen = res.faceDetected; liveYaw = res.screenYaw; livePitch = res.pitch
+                    if (!res.faceDetected) { holdFrames = 0; hint = "ضع الوجه داخل الدائرة" }
+                    else if (com.madrasati.gate.biometric.FaceRecognitionEngine.matchesPose(res, curStep) && res.vector != null) {
+                        holdFrames += 1; hint = "ممتاز! اثبت لحظة..."
+                        if (holdFrames >= 2) {
+                            captured.add(res.vector); completed = completed + curStep; holdFrames = 0
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (stepIdx + 1 >= steps.size) {
+                                saving = true; com.madrasati.gate.GateSoundPlayer.playSuccess()
+                                onSaveFaceVectors(enrollTarget, captured.toList())
+                            } else {
+                                com.madrasati.gate.GateSoundPlayer.playStepTick()
+                                stepIdx += 1; hint = steps[stepIdx].hint
+                            }
+                        }
+                    } else { holdFrames = 0; hint = curStep.hint }
                 } else Button(onClick = onRequestCamera) { Text("منح إذن الكاميرا") }
-                GateScannerOverlay(ringColor, mode == "DETECTED")
+                FaceEnrollGuideOverlay(curStep, completed, (holdFrames / 2f).coerceIn(0f, 1f), liveYaw, livePitch, faceSeen)
             }
-            OutlinedButton(onClick = onCancelEnrollFace, modifier = Modifier.fillMaxWidth()) { Text("إلغاء") }
+            OutlinedButton(onClick = onCancelEnrollFace, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("إلغاء") }
         }
         return
     }

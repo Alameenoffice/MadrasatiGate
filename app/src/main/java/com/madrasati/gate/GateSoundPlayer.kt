@@ -9,6 +9,7 @@ object GateSoundPlayer {
     @Volatile private var lastErr = 0L
     private data class Step(val hz: Double, val ms: Int, val vol: Double)
 
+    fun playStepTick() = exec.execute { play(listOf(Step(659.25, 70, 0.20)), 0) }
     fun playSuccess() = exec.execute {
         play(listOf(Step(523.25, 120, 0.28), Step(783.99, 220, 0.30)), 25)
     }

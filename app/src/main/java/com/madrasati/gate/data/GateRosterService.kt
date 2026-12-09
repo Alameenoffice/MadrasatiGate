@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class GateRosterService(private val store: GateLocalAndHttp) {
+    @Volatile var lastCloudSyncOk: Boolean = true
 
     suspend fun verifyAdminAndFetchSchool(schoolInput: String, adminUser: String, adminPass: String): Result<Pair<String, List<GatePerson>>> =
         withContext(Dispatchers.IO) {
@@ -52,9 +53,13 @@ class GateRosterService(private val store: GateLocalAndHttp) {
         withContext(Dispatchers.IO) {
             val sid = GateRegistryResolver.resolve(store, schoolId)?.schoolId ?: store.sanitizeSchoolId(schoolId)
             val roster = fetchRosterInternal(sid)
-            val profRaw = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles.json").orEmpty()
             val merged = store.loadCachedProfiles().toMutableMap()
-            store.parseProfilesJson(profRaw).forEach { (k, v) -> if (merged[k] == null || v.updatedAt >= merged[k]!!.updatedAt) merged[k] = v }
+            val cloudTimes = mutableMapOf<String, Long>()
+            val mapRaw = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles_map.json").orEmpty()
+            runCatching { val o = JSONObject(mapRaw); val ks = o.keys(); while (ks.hasNext()) { BiometricProfile.fromJson(o.optJSONObject(ks.next()) ?: continue)?.let { p -> cloudTimes[p.personId] = maxOf(cloudTimes[p.personId] ?: 0L, p.updatedAt); if (merged[p.personId] == null || p.updatedAt >= merged[p.personId]!!.updatedAt) merged[p.personId] = p } } }
+            val profRaw = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles.json").orEmpty()
+            store.parseProfilesJson(profRaw).forEach { (k, v) -> cloudTimes[k] = maxOf(cloudTimes[k] ?: 0L, v.updatedAt); if (merged[k] == null || v.updatedAt >= merged[k]!!.updatedAt) merged[k] = v }
+            merged.values.forEach { p -> if (p.updatedAt > (cloudTimes[p.personId] ?: 0L)) store.httpWrite("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles_map/${store.sanitizeSchoolId(p.personId)}.json", "PUT", p.toJson().toString()) }
             store.saveCachedProfiles(merged)
             val shiftRaw = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/school_shift_schedule.json").orEmpty()
             val shift = runCatching {
@@ -109,9 +114,12 @@ class GateRosterService(private val store: GateLocalAndHttp) {
             store.saveCachedProfiles(map)
             val sid = GateRegistryResolver.resolve(store, schoolId)?.schoolId ?: store.sanitizeSchoolId(schoolId)
             if (sid.isNotBlank()) {
+                val pNew = map[profile.personId]!!
+                val ok1 = store.httpWrite("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles_map/${store.sanitizeSchoolId(pNew.personId)}.json", "PUT", pNew.toJson().toString())
                 val arr = JSONArray(); map.values.forEach { arr.put(it.toJson()) }
                 val body = JSONObject().put("payloadJson", arr.toString()).put("updatedAt", System.currentTimeMillis()).toString()
-                store.httpWrite("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles.json", "PUT", body)
+                val ok2 = store.httpWrite("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles.json", "PUT", body)
+                lastCloudSyncOk = ok1 || ok2
             }
             map
         }

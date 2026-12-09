@@ -89,7 +89,7 @@ fun SetupSchoolScreen(
 }
 
 @Composable
-fun FaceCameraAnalyzer(isFrontCamera: Boolean, onResult: (com.madrasati.gate.biometric.FaceAnalysisResult) -> Unit) {
+fun FaceCameraAnalyzer(isFrontCamera: Boolean, forEnrollment: Boolean = false, onResult: (com.madrasati.gate.biometric.FaceAnalysisResult) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = context as LifecycleOwner
     val scope = rememberCoroutineScope()
@@ -109,7 +109,7 @@ fun FaceCameraAnalyzer(isFrontCamera: Boolean, onResult: (com.madrasati.gate.bio
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
             analysis.setAnalyzer(executor) { proxy ->
                 val now = System.currentTimeMillis()
-                if (now - lastFrame < 350L) { proxy.close(); return@setAnalyzer }
+                if (now - lastFrame < 180L) { proxy.close(); return@setAnalyzer }
                 lastFrame = now
                 val raw = runCatching { proxy.toBitmap() }.getOrNull()
                 val rot = proxy.imageInfo.rotationDegrees
@@ -118,7 +118,7 @@ fun FaceCameraAnalyzer(isFrontCamera: Boolean, onResult: (com.madrasati.gate.bio
                     scope.launch(Dispatchers.Default) {
                         val aligned = FaceRecognitionEngine.rotateAndMirrorBitmap(raw, rot, isFrontCamera)
                         raw.recycle()
-                        val res = FaceRecognitionEngine.analyzeFrame(aligned)
+                        val res = FaceRecognitionEngine.analyzeFrame(aligned, forEnrollment)
                         aligned.recycle()
                         withContext(Dispatchers.Main) { latestCb(res) }
                     }
