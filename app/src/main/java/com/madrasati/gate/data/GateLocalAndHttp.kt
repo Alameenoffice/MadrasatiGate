@@ -23,13 +23,17 @@ class GateLocalAndHttp(context: Context) {
         shiftType = prefs.getString("shift_type", "morning") ?: "morning",
         shiftStart = prefs.getString("shift_start", "08:00") ?: "08:00",
         shiftEnd = prefs.getString("shift_end", "13:00") ?: "13:00",
-        lateGraceMinutes = prefs.getInt("late_grace", 15)
+        lateGraceMinutes = prefs.getInt("late_grace", 15),
+        absenceAfterHours = prefs.getInt("absence_after_hours", 2),
+        weekendDaysCsv = prefs.getString("weekend_days_csv", "6,7") ?: "6,7",
+        todayHolidayLabel = prefs.getString("today_holiday_label", "") ?: "",
+        todayHolidayDate = prefs.getString("today_holiday_date", "") ?: ""
     )
 
     fun saveConfig(cfg: GateConfig) {
         prefs.edit().putString("school_id", cfg.schoolId.trim()).putString("school_name", cfg.schoolName.trim())
             .putString("admin_pin", cfg.adminPin.trim().ifBlank { "1234" }).putString("shift_type", cfg.shiftType.ifBlank { "morning" }).putString("shift_start", cfg.shiftStart)
-            .putString("shift_end", cfg.shiftEnd).putInt("late_grace", cfg.lateGraceMinutes).apply()
+            .putString("shift_end", cfg.shiftEnd).putInt("late_grace", cfg.lateGraceMinutes).putInt("absence_after_hours", cfg.absenceAfterHours).putString("weekend_days_csv", cfg.weekendDaysCsv).putString("today_holiday_label", cfg.todayHolidayLabel).putString("today_holiday_date", cfg.todayHolidayDate).apply()
     }
 
     fun loadCachedProfiles(): Map<String, BiometricProfile> =

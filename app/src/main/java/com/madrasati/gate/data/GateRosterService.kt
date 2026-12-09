@@ -46,7 +46,7 @@ class GateRosterService(private val store: GateLocalAndHttp) {
 
             val cur = store.loadConfig()
             val sh = fetchSchoolShift(sid)
-            store.saveConfig(cur.copy(schoolId = sid, schoolName = schoolName, shiftType = sh?.shiftType ?: cur.shiftType, shiftStart = sh?.shiftStart ?: cur.shiftStart, shiftEnd = sh?.shiftEnd ?: cur.shiftEnd, lateGraceMinutes = sh?.lateGraceMinutes ?: cur.lateGraceMinutes))
+            store.saveConfig(cur.copy(schoolId = sid, schoolName = schoolName, shiftType = sh?.shiftType ?: cur.shiftType, shiftStart = sh?.shiftStart ?: cur.shiftStart, shiftEnd = sh?.shiftEnd ?: cur.shiftEnd, lateGraceMinutes = sh?.lateGraceMinutes ?: cur.lateGraceMinutes, absenceAfterHours = sh?.absenceAfterHours ?: cur.absenceAfterHours, weekendDaysCsv = sh?.weekendDaysCsv ?: cur.weekendDaysCsv, todayHolidayLabel = sh?.todayHolidayLabel ?: "", todayHolidayDate = sh?.todayHolidayDate ?: ""))
             Result.success(schoolName to fetchRosterInternal(sid))
         }
 
@@ -70,21 +70,45 @@ class GateRosterService(private val store: GateLocalAndHttp) {
     fun fetchSchoolShift(schoolId: String): SchoolShiftSync? {
         val sid = GateRegistryResolver.resolve(store, schoolId)?.schoolId ?: store.sanitizeSchoolId(schoolId)
         if (sid.isBlank()) return null
+        val today = store.todayIso()
         val raw = store.unwrapPayloadJson(store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/school_shift_schedule.json"))
-        if (raw.isBlank() || raw == "null") return null
-        return runCatching {
-            val o = JSONObject(raw)
-            if (!o.has("shiftStart") && !o.has("shiftType") && !o.has("isConfigured")) return@runCatching null
-            val rawType = o.optString("shiftType", "morning").trim().lowercase()
-            val isEv = rawType == "evening" || rawType.contains("مسائ")
-            val type = if (isEv) "evening" else "morning"
-            val defSt = if (isEv) "13:00" else "08:00"
-            val defEn = if (isEv) "17:30" else "12:30"
-            val st = o.optString("shiftStart", defSt).trim().ifBlank { defSt }
-            val en = o.optString("shiftEnd", defEn).trim().ifBlank { defEn }
-            val grace = o.optInt("lateGraceMinutes", 15).coerceIn(0, 180)
-            SchoolShiftSync(type, st, en, grace)
-        }.getOrNull()
+        val o = runCatching { if (raw.isNotBlank() && raw != "null") JSONObject(raw) else null }.getOrNull()
+        val rawType = o?.optString("shiftType", "morning")?.trim()?.lowercase().orEmpty()
+        val isEv = rawType == "evening" || rawType.contains("مسائ")
+        val type = if (isEv) "evening" else "morning"
+        val defSt = if (isEv) "13:00" else "08:00"; val defEn = if (isEv) "17:30" else "12:30"
+        val st = o?.optString("shiftStart", defSt)?.trim()?.ifBlank { defSt } ?: defSt
+        val en = o?.optString("shiftEnd", defEn)?.trim()?.ifBlank { defEn } ?: defEn
+        val grace = (o?.optInt("lateGraceMinutes", 15) ?: 15).coerceIn(0, 180)
+        val absHrs = (o?.optInt("absenceAfterHours", 2) ?: 2).coerceIn(1, 8)
+        val wDays = mutableListOf<Int>()
+        o?.optJSONArray("weekendDays")?.let { a -> for (k in 0 until a.length()) a.optInt(k, -1).takeIf { it in 1..7 }?.let { wDays.add(it) } }
+        var holidayLabel = ""
+        val holRaw = store.unwrapPayloadJson(store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/settings/holidays.json"))
+        runCatching {
+            if (holRaw.isNotBlank() && holRaw != "null") {
+                val ho = JSONObject(holRaw)
+                ho.optJSONArray("officialHolidays")?.let { arr ->
+                    for (k in 0 until arr.length()) {
+                        val it = arr.optJSONObject(k) ?: continue
+                        val d = normDigits(it.optString("dateIso")).trim()
+                        if (d == today) { holidayLabel = it.optString("title", "عطلة رسمية").trim().ifBlank { "عطلة رسمية" }; break }
+                    }
+                }
+                if (ho.has("weeklyDaysOff")) {
+                    wDays.clear()
+                    ho.optJSONArray("weeklyDaysOff")?.let { arr -> for (k in 0 until arr.length()) arabicDayToCal(arr.optString(k))?.let { wDays.add(it) } }
+                }
+            }
+        }
+        val finalCsv = (if (wDays.isEmpty() && holRaw.isBlank()) listOf(6, 7) else wDays.distinct()).joinToString(",")
+        return SchoolShiftSync(type, st, en, grace, absHrs, finalCsv, holidayLabel, today)
+    }
+
+    private fun normDigits(s: String): String = s.map { c -> when (c) { in '٠'..'٩' -> ('0' + (c - '٠')); in '۰'..'۹' -> ('0' + (c - '۰')); else -> c } }.joinToString("")
+    private fun arabicDayToCal(raw: String): Int? = when (raw.trim().replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")) {
+        "الاحد", "احد" -> 1; "الاثنين", "اثنين" -> 2; "الثلاثاء", "ثلاثاء" -> 3; "الاربعاء", "اربعاء" -> 4
+        "الخميس", "خميس" -> 5; "الجمعة", "جمعة" -> 6; "السبت", "سبت" -> 7; else -> null
     }
 
     private fun parseUsersObjects(rawHttp: String): List<JSONObject> {

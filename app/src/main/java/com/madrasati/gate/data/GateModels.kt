@@ -62,11 +62,19 @@ data class GateCheckInEvent(
     val timestamp: Long = System.currentTimeMillis(), val syncedToCloud: Boolean = false
 )
 
+enum class GateWindowState { HOLIDAY, BEFORE_SHIFT, ON_TIME, LATE, ABSENT_CUTOFF, CHECKOUT_WINDOW, AFTER_SHIFT }
+
 data class GateConfig(
     val schoolId: String = "", val schoolName: String = "", val adminPin: String = "1234",
-    val shiftType: String = "morning", val shiftStart: String = "08:00", val shiftEnd: String = "12:30", val lateGraceMinutes: Int = 15
+    val shiftType: String = "morning", val shiftStart: String = "08:00", val shiftEnd: String = "12:30",
+    val lateGraceMinutes: Int = 15, val absenceAfterHours: Int = 2,
+    val weekendDaysCsv: String = "6,7", val todayHolidayLabel: String = "", val todayHolidayDate: String = ""
 ) {
     val shiftTypeArabic: String get() = if (shiftType.equals("evening", true)) "مسائي" else "صباحي"
 }
 
-data class SchoolShiftSync(val shiftType: String, val shiftStart: String, val shiftEnd: String, val lateGraceMinutes: Int)
+data class SchoolShiftSync(
+    val shiftType: String, val shiftStart: String, val shiftEnd: String, val lateGraceMinutes: Int,
+    val absenceAfterHours: Int = 2, val weekendDaysCsv: String = "6,7",
+    val todayHolidayLabel: String = "", val todayHolidayDate: String = ""
+)

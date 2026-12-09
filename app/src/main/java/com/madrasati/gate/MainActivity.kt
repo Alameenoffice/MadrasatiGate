@@ -58,7 +58,7 @@ private fun MadrasatiGateRoot(repo: GateCloudRepository, fpManager: FingerprintG
         scope.launch {
             isSyncing = true; repo.attendanceService.flushOfflineQueue(config)
             val (r, p, sh) = repo.rosterService.syncAllFromCloud(config.schoolId); roster = r; profiles = p
-            if (sh != null) { config = config.copy(shiftType = sh.shiftType, shiftStart = sh.shiftStart, shiftEnd = sh.shiftEnd, lateGraceMinutes = sh.lateGraceMinutes); repo.store.saveConfig(config) }
+            if (sh != null) { config = config.copy(shiftType = sh.shiftType, shiftStart = sh.shiftStart, shiftEnd = sh.shiftEnd, lateGraceMinutes = sh.lateGraceMinutes, absenceAfterHours = sh.absenceAfterHours, weekendDaysCsv = sh.weekendDaysCsv, todayHolidayLabel = sh.todayHolidayLabel, todayHolidayDate = sh.todayHolidayDate); repo.store.saveConfig(config) }
             pendingOffline = repo.attendanceService.pendingOfflineCount(); isSyncing = false
         }
     }
@@ -67,12 +67,14 @@ private fun MadrasatiGateRoot(repo: GateCloudRepository, fpManager: FingerprintG
         cooldownMap[person.id] = now
         scope.launch {
             val ev = repo.attendanceService.recordGateAttendance(config, person, method)
-            if (ev.statusCode !in setOf("ALREADY_IN", "ALREADY_DONE", "OFFLINE_ERROR")) recentEvents = (listOf(ev) + recentEvents).take(25)
+            if (ev.statusCode !in setOf("ALREADY_IN", "ALREADY_DONE", "OFFLINE_ERROR", "HOLIDAY_BLOCK", "OUTSIDE_SHIFT")) recentEvents = (listOf(ev) + recentEvents).take(25)
             bannerEvent = ev; pendingOffline = repo.attendanceService.pendingOfflineCount()
-            if (ev.statusCode in setOf("ALREADY_IN", "ALREADY_DONE", "OFFLINE_ERROR", "ERROR", "FAILED", "DENIED")) GateSoundPlayer.playError() else GateSoundPlayer.playSuccess()
+            if (ev.statusCode in setOf("ALREADY_IN", "ALREADY_DONE", "OFFLINE_ERROR", "HOLIDAY_BLOCK", "OUTSIDE_SHIFT", "ABSENT", "ERROR", "FAILED", "DENIED")) GateSoundPlayer.playError() else GateSoundPlayer.playSuccess()
         }
     }
     fun triggerDirectFingerprint() {
+        val (ws, wm) = GateDailyLedger.resolveGateWindow(config, repo.store.todayIso())
+        if (ws == GateWindowState.HOLIDAY || ws == GateWindowState.BEFORE_SHIFT || ws == GateWindowState.AFTER_SHIFT) { GateSoundPlayer.playError(); Toast.makeText(context, wm, Toast.LENGTH_LONG).show(); return }
         val fpList = roster.filter { profiles[it.id]?.hasDeviceFingerprint == true }
         val single = fpList.singleOrNull() ?: if (fpList.isEmpty()) roster.singleOrNull() else null
         if (single != null) fpManager.authenticateBuiltIn("البصمة التلقائية", "ضع إصبعك لتسجيل الحضور أو الانصراف فوراً", { registerCheckIn(single, "بصمة الإصبع") }, { GateSoundPlayer.playError(); Toast.makeText(context, it, Toast.LENGTH_SHORT).show() })
@@ -80,7 +82,7 @@ private fun MadrasatiGateRoot(repo: GateCloudRepository, fpManager: FingerprintG
         else { GateSoundPlayer.playError(); Toast.makeText(context, "فعّل بصمة الإصبع من الإدارة أولاً أو وصّل قارئ USB", Toast.LENGTH_LONG).show() }
     }
     LaunchedEffect(isOnline) { if (isOnline && config.schoolId.isNotBlank()) triggerSync() }
-    LaunchedEffect(config.schoolId) { if (config.schoolId.isNotBlank()) { triggerSync(); while (true) { kotlinx.coroutines.delay(60_000L); val sh = kotlinx.coroutines.withContext(Dispatchers.IO) { repo.rosterService.fetchSchoolShift(config.schoolId) }; if (sh != null && (sh.shiftType != config.shiftType || sh.shiftStart != config.shiftStart || sh.shiftEnd != config.shiftEnd || sh.lateGraceMinutes != config.lateGraceMinutes)) { config = config.copy(shiftType = sh.shiftType, shiftStart = sh.shiftStart, shiftEnd = sh.shiftEnd, lateGraceMinutes = sh.lateGraceMinutes); repo.store.saveConfig(config) } } } }
+    LaunchedEffect(config.schoolId) { if (config.schoolId.isNotBlank()) { triggerSync(); while (true) { kotlinx.coroutines.delay(60_000L); val sh = kotlinx.coroutines.withContext(Dispatchers.IO) { repo.rosterService.fetchSchoolShift(config.schoolId) }; if (sh != null && (sh.shiftType != config.shiftType || sh.shiftStart != config.shiftStart || sh.shiftEnd != config.shiftEnd || sh.lateGraceMinutes != config.lateGraceMinutes || sh.absenceAfterHours != config.absenceAfterHours || sh.weekendDaysCsv != config.weekendDaysCsv || sh.todayHolidayLabel != config.todayHolidayLabel || sh.todayHolidayDate != config.todayHolidayDate)) { config = config.copy(shiftType = sh.shiftType, shiftStart = sh.shiftStart, shiftEnd = sh.shiftEnd, lateGraceMinutes = sh.lateGraceMinutes, absenceAfterHours = sh.absenceAfterHours, weekendDaysCsv = sh.weekendDaysCsv, todayHolidayLabel = sh.todayHolidayLabel, todayHolidayDate = sh.todayHolidayDate); repo.store.saveConfig(config) } } } }
     Surface(Modifier.fillMaxSize(), color = BgDark) {
         if (!isOnline) {
             NoInternetBlockingScreen { netTick++ }

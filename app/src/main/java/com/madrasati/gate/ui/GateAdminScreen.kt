@@ -90,7 +90,7 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Schedule, null, tint = GoldAccent, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
-                    Column { Text("دوام ${config.shiftTypeArabic}: ${config.shiftStart} إلى ${config.shiftEnd}", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold); Text("مُستقدم تلقائياً من إعدادات المدرسة", fontSize = 10.5.sp, color = Color(0xFFA7F3D0)) }
+                    Column { Text("دوام ${config.shiftTypeArabic}: ${config.shiftStart} إلى ${config.shiftEnd}", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold); Text("تأخير بعد ${config.lateGraceMinutes} د • غياب بعد ${config.absenceAfterHours} س" + if (config.todayHolidayLabel.isNotBlank()) " • عطلة: ${config.todayHolidayLabel}" else "", fontSize = 10.5.sp, color = Color(0xFFA7F3D0)) }
                 }
                 TextButton(onClick = onRefreshShift) { Text("تحديث", color = GoldAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
             }

@@ -28,12 +28,14 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
   var candId by remember { mutableStateOf("") }; var unknownStreak by remember { mutableIntStateOf(0) }
   var nowClock by remember { mutableStateOf("") }; val haptic = LocalHapticFeedback.current
   val rosterById = remember(roster) { roster.associateBy { it.id } }
-  val checkoutOpen = remember(nowClock, config) { GateDailyLedger.isCheckoutOpen(config) }
+  val todayIso = remember(nowClock) { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+  val (winState, winMsg) = remember(nowClock, config) { GateDailyLedger.resolveGateWindow(config, todayIso) }
+  val gateLocked = winState == GateWindowState.HOLIDAY || winState == GateWindowState.BEFORE_SHIFT || winState == GateWindowState.AFTER_SHIFT
   val ringColor by animateColorAsState(when (ringState) { "SCAN" -> Color(0xFF38BDF8); "MATCH" -> Color(0xFF22C55E); "WARN" -> GoldAccent; "UNKNOWN" -> Color(0xFFF87171); else -> Color(0xFF34D399) }, label = "ring")
   LaunchedEffect(Unit) { val fmt = SimpleDateFormat("HH:mm:ss", Locale.US); while (true) { nowClock = fmt.format(Date()); delay(1000L) } }
   LaunchedEffect(bannerEvent?.id) {
     if (bannerEvent != null) {
-      ringState = when (bannerEvent.statusCode) { "OFFLINE_ERROR" -> "UNKNOWN"; "ALREADY_IN", "ALREADY_DONE" -> "WARN"; else -> "MATCH" }
+      ringState = when (bannerEvent.statusCode) { "OFFLINE_ERROR", "ABSENT", "HOLIDAY_BLOCK", "OUTSIDE_SHIFT" -> "UNKNOWN"; "ALREADY_IN", "ALREADY_DONE", "LATE" -> "WARN"; else -> "MATCH" }
       holdUntil = System.currentTimeMillis() + 3000L; haptic.performHapticFeedback(HapticFeedbackType.LongPress); delay(3500L); onDismissBanner()
     }
   }
@@ -65,7 +67,17 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
       }
     }
     Box(Modifier.fillMaxWidth().weight(1.15f).clip(RoundedCornerShape(26.dp)).border(2.dp, ringColor.copy(0.75f), RoundedCornerShape(26.dp)).background(Color(0xFF040A0D)), contentAlignment = Alignment.Center) {
-      if (hasCameraPerm) FaceCameraAnalyzer(true) { res ->
+      if (gateLocked) {
+        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+          ModernStatusGlyph(if (winState == GateWindowState.HOLIDAY) "WARN" else "ERROR", 56.dp)
+          Spacer(Modifier.height(14.dp))
+          Text(if (winState == GateWindowState.HOLIDAY) "يوم عطلة — البوابة مغلقة" else "خارج أوقات الدوام الرسمي", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = Color.White, textAlign = TextAlign.Center)
+          Spacer(Modifier.height(6.dp))
+          Text(winMsg, fontSize = 13.sp, color = Color(0xFFFDE68A), textAlign = TextAlign.Center, lineHeight = 20.sp)
+          Spacer(Modifier.height(10.dp))
+          Text("الدوام المعتمد (${config.shiftTypeArabic}): ${config.shiftStart} - ${config.shiftEnd}", fontSize = 11.5.sp, color = Color(0xFF94A3B8), textAlign = TextAlign.Center)
+        }
+      } else if (hasCameraPerm) FaceCameraAnalyzer(true) { res ->
         val now = System.currentTimeMillis(); if (now < holdUntil) return@FaceCameraAnalyzer
         if (!res.faceDetected) { ringState = "IDLE"; liveHint = "قف أمام الكاميرا لتسجيل حضورك" }
         else if (!res.isLiveAndCentered || res.vector == null) { ringState = "SCAN"; liveHint = "جارٍ التحليل • ${res.statusHint}" }
@@ -82,16 +94,16 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
           }
         }
       } else Button(onClick = onRequestCamera) { Text("تفعيل الكاميرا لبصمة الوجه") }
-      GateScannerOverlay(ringColor, ringState == "SCAN")
-      if (bannerEvent == null) Surface(Modifier.align(Alignment.TopCenter).padding(12.dp), shape = RoundedCornerShape(20.dp), color = Color.Black.copy(0.62f), border = BorderStroke(1.dp, (if (checkoutOpen) Color(0xFF38BDF8) else Color(0xFF34D399)).copy(0.5f))) {
+      if (!gateLocked) GateScannerOverlay(ringColor, ringState == "SCAN")
+      if (!gateLocked && bannerEvent == null) Surface(Modifier.align(Alignment.TopCenter).padding(12.dp), shape = RoundedCornerShape(20.dp), color = Color.Black.copy(0.62f), border = BorderStroke(1.dp, (when (winState) { GateWindowState.CHECKOUT_WINDOW -> Color(0xFF38BDF8); GateWindowState.LATE -> GoldAccent; GateWindowState.ABSENT_CUTOFF -> Color(0xFFF87171); else -> Color(0xFF34D399) }).copy(0.55f))) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          Box(Modifier.size(7.dp).clip(CircleShape).background(if (checkoutOpen) Color(0xFF38BDF8) else Color(0xFF4ADE80)))
-          Text(if (checkoutOpen) "بوابة الانصراف مفتوحة" else "بوابة الحضور الذكية • التعرّف التلقائي", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+          Box(Modifier.size(7.dp).clip(CircleShape).background(when (winState) { GateWindowState.CHECKOUT_WINDOW -> Color(0xFF38BDF8); GateWindowState.LATE -> GoldAccent; GateWindowState.ABSENT_CUTOFF -> Color(0xFFF87171); else -> Color(0xFF4ADE80) }))
+          Text(winMsg, fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
       androidx.compose.animation.AnimatedVisibility(bannerEvent != null, Modifier.align(Alignment.TopCenter).padding(12.dp).fillMaxWidth(), enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut() + slideOutVertically { -it / 2 }) {
         bannerEvent?.let { ev ->
-          val k = when (ev.statusCode) { "OFFLINE_ERROR" -> "ERROR"; "ALREADY_IN", "ALREADY_DONE" -> "WARN"; else -> "SUCCESS" }
+          val k = when (ev.statusCode) { "OFFLINE_ERROR", "ABSENT", "HOLIDAY_BLOCK", "OUTSIDE_SHIFT" -> "ERROR"; "ALREADY_IN", "ALREADY_DONE", "LATE" -> "WARN"; else -> "SUCCESS" }
           val bg = when (k) { "ERROR" -> Color(0xFF7F1D1D); "WARN" -> Color(0xFF78350F); else -> Color(0xFF065F46) }
           val br = when (k) { "ERROR" -> Color(0xFFF87171); "WARN" -> Color(0xFFFBBF24); else -> Color(0xFF34D399) }
           Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = bg.copy(0.95f)), border = BorderStroke(1.dp, br.copy(0.65f))) {
@@ -105,7 +117,7 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
           }
         }
       }
-      Surface(Modifier.align(Alignment.BottomCenter).padding(12.dp), shape = RoundedCornerShape(16.dp), color = Color.Black.copy(0.76f), border = BorderStroke(1.dp, ringColor.copy(0.45f))) {
+      if (!gateLocked) Surface(Modifier.align(Alignment.BottomCenter).padding(12.dp), shape = RoundedCornerShape(16.dp), color = Color.Black.copy(0.76f), border = BorderStroke(1.dp, ringColor.copy(0.45f))) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           if (ringState == "MATCH") ModernStatusGlyph("SUCCESS", 20.dp)
           else if (ringState == "UNKNOWN") ModernStatusGlyph("ERROR", 20.dp)
@@ -138,7 +150,7 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
         items(recentEvents, key = { it.id }) { ev ->
           Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF13222B))) {
             Row(Modifier.fillMaxWidth().padding(11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              ModernStatusGlyph(if (ev.statusCode == "LATE") "WARN" else "SUCCESS", 32.dp)
+              ModernStatusGlyph(when (ev.statusCode) { "ABSENT" -> "ERROR"; "LATE" -> "WARN"; else -> "SUCCESS" }, 32.dp)
               Column(Modifier.weight(1f)) {
                 Text(ev.person.fullName, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = Color.White)
                 Text("${ev.statusArabic} • ${ev.methodLabel}", fontSize = 11.sp, color = Color(0xFF94A3B8))
