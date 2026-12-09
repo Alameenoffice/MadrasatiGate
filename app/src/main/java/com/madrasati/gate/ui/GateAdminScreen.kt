@@ -47,7 +47,7 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
                         if (captured.size >= 3) onSaveFaceVectors(enrollTarget, captured.toList())
                     }
                 } else Button(onClick = onRequestCamera) { Text("منح إذن الكاميرا") }
-                Box(Modifier.size(215.dp).border(4.dp, ringColor, CircleShape))
+                GateScannerOverlay(ringColor, mode == "DETECTED")
             }
             OutlinedButton(onClick = onCancelEnrollFace, modifier = Modifier.fillMaxWidth()) { Text("إلغاء") }
         }
@@ -59,6 +59,18 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("إدارة الوجوه والبصمات", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color.White)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { TextButton(onClick = onChangeSchool) { Text("تغيير المدرسة", fontSize = 12.sp) }; Button(onClick = onBackToKiosk) { Text("البوابة") } }
+        }
+        val faceCnt = profiles.values.count { it.faceVectors.isNotEmpty() }
+        val fpCnt = profiles.values.count { it.hasDeviceFingerprint || it.usbTemplateHex.isNotBlank() }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("الوجوه المفعّلة" to "$faceCnt / ${roster.size}", "بصمة الإصبع" to "$fpCnt / ${roster.size}", "إجمالي القوائم" to "${roster.size}").forEach { (lbl, v) ->
+                Card(Modifier.weight(1f), shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF13222B))) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(v, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF4ADE80))
+                        Text(lbl, fontSize = 10.sp, color = Color(0xFF94A3B8))
+                    }
+                }
+            }
         }
         Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF0E3B2E))) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
