@@ -32,6 +32,7 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
         var faceSeen by remember { mutableStateOf(false) }
         var hint by remember(enrollTarget.id) { mutableStateOf(steps[0].hint) }
         var saving by remember(enrollTarget.id) { mutableStateOf(false) }
+        var useFrontCam by remember { mutableStateOf(true) }
         val haptic = LocalHapticFeedback.current
         val curStep = steps[stepIdx.coerceIn(0, steps.lastIndex)]
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -42,10 +43,11 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
             }
             Text(hint, fontSize = 12.sp, color = if (holdFrames > 0) Color(0xFF4ADE80) else GoldAccent, textAlign = TextAlign.Center)
             Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(24.dp)).border(2.5.dp, if (holdFrames > 0) Color(0xFF22C55E) else Color(0xFF38BDF8), RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-                if (hasCameraPerm) FaceCameraAnalyzer(true, forEnrollment = true) { res ->
+                if (hasCameraPerm) FaceCameraAnalyzer(useFrontCam, forEnrollment = true) { res ->
                     if (saving) return@FaceCameraAnalyzer
                     faceSeen = res.faceDetected; liveYaw = res.screenYaw; livePitch = res.pitch
                     if (!res.faceDetected) { holdFrames = 0; hint = "ضع الوجه داخل الدائرة" }
+                    else if (!res.isLiveAndCentered) { holdFrames = 0; hint = res.statusHint }
                     else if (com.madrasati.gate.biometric.FaceRecognitionEngine.matchesPose(res, curStep) && res.vector != null) {
                         holdFrames += 1; hint = "ممتاز! اثبت لحظة..."
                         if (holdFrames >= 2) {
@@ -53,7 +55,7 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             if (stepIdx + 1 >= steps.size) {
                                 saving = true; com.madrasati.gate.GateSoundPlayer.playSuccess()
-                                onSaveFaceVectors(enrollTarget, captured.toList())
+                                onSaveFaceVectors(enrollTarget, com.madrasati.gate.biometric.FaceRecognitionEngine.buildEnrolledTemplates(captured.toList()))
                             } else {
                                 com.madrasati.gate.GateSoundPlayer.playStepTick()
                                 stepIdx += 1; hint = steps[stepIdx].hint
@@ -63,7 +65,7 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
                 } else Button(onClick = onRequestCamera) { Text("منح إذن الكاميرا") }
                 FaceEnrollGuideOverlay(curStep, completed, (holdFrames / 2f).coerceIn(0f, 1f), liveYaw, livePitch, faceSeen)
             }
-            OutlinedButton(onClick = onCancelEnrollFace, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("إلغاء") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Button(onClick = { useFrontCam = !useFrontCam; holdFrames = 0 }, enabled = !saving, modifier = Modifier.weight(1f)) { Icon(Icons.Filled.FlipCameraAndroid, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (useFrontCam) "الكاميرا الخلفية" else "الكاميرا الأمامية", maxLines = 1, softWrap = false) }; OutlinedButton(onClick = onCancelEnrollFace, enabled = !saving, modifier = Modifier.weight(0.75f)) { Text("إلغاء") } }
         }
         return
     }
@@ -99,13 +101,13 @@ fun AdminEnrollmentScreen(config: GateConfig, roster: List<GatePerson>, profiles
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("الكل (${roster.size})", "الطلاب", "الكادر").forEachIndexed { idx, l -> FilterChip(selected = filterTab == idx, onClick = { filterTab = idx }, label = { Text(l) }) } }
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(filtered) { person ->
-                val prof = profiles[person.id]; val hasFace = prof?.faceVectors?.isNotEmpty() == true; val hasFp = prof?.hasDeviceFingerprint == true || prof?.usbTemplateHex?.isNotBlank() == true
+                val prof = profiles[person.id]; val hasFace = prof?.faceVectors?.isNotEmpty() == true; val isV2 = prof?.isNeuralV2 == true; val hasFp = prof?.hasDeviceFingerprint == true || prof?.usbTemplateHex?.isNotBlank() == true
                 Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF13222B))) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
                             Text(person.fullName, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.White)
                             Text("${person.roleLabel} ${person.gradeClass} ${person.sectionName}".trim(), fontSize = 11.sp, color = Color(0xFF94A3B8))
-                            Text("الوجه: ${if (hasFace) "مفعّل" else "غير مسجّل"} • الإصبع: ${if (hasFp) "مفعّل" else "غير مسجّل"}", fontSize = 11.sp, color = if (hasFace || hasFp) Color(0xFF4ADE80) else Color(0xFFFBBF24))
+                            Text("الوجه: ${when { isV2 -> "ذكاء اصطناعي (${prof!!.faceVectors.size})"; hasFace -> "قديم (حدّثه)"; else -> "غير مسجّل" }} • الإصبع: ${if (hasFp) "مفعّل" else "غير مسجّل"}", fontSize = 11.sp, color = when { isV2 || hasFp -> Color(0xFF4ADE80); hasFace -> Color(0xFF38BDF8); else -> Color(0xFFFBBF24) })
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilledTonalIconButton(onClick = { onStartEnrollFace(person) }) { Icon(Icons.Filled.FaceRetouchingNatural, "الوجه", tint = if (hasFace) Color(0xFF4ADE80) else Color.White) }

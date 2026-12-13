@@ -93,40 +93,56 @@ fun FaceCameraAnalyzer(isFrontCamera: Boolean, forEnrollment: Boolean = false, o
     val context = LocalContext.current
     val lifecycleOwner = context as LifecycleOwner
     val scope = rememberCoroutineScope()
-    val executor = remember { Executors.newSingleThreadExecutor() }
     val latestCb by rememberUpdatedState(onResult)
-    var lastFrame by remember { mutableLongStateOf(0L) }
-    DisposableEffect(Unit) { onDispose { executor.shutdown() } }
-
-    AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
-        val previewView = PreviewView(ctx)
-        val future = ProcessCameraProvider.getInstance(ctx)
-        future.addListener({
-            val provider = future.get()
-            val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-            val analysis = ImageAnalysis.Builder()
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-            analysis.setAnalyzer(executor) { proxy ->
-                val now = System.currentTimeMillis()
-                if (now - lastFrame < 180L) { proxy.close(); return@setAnalyzer }
-                lastFrame = now
-                val raw = runCatching { proxy.toBitmap() }.getOrNull()
-                val rot = proxy.imageInfo.rotationDegrees
-                proxy.close()
-                if (raw != null) {
+    val latestEnroll by rememberUpdatedState(forEnrollment)
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { FaceRecognitionEngine.init(context) }
+    }
+    androidx.compose.runtime.key(isFrontCamera) {
+        val executor = remember { Executors.newSingleThreadExecutor() }
+        val busy = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+        var lastFrame by remember { mutableLongStateOf(0L) }
+        DisposableEffect(Unit) {
+            onDispose {
+                runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
+                executor.shutdown()
+            }
+        }
+        AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
+            val previewView = PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
+            val future = ProcessCameraProvider.getInstance(ctx)
+            future.addListener({
+                val provider = runCatching { future.get() }.getOrNull() ?: return@addListener
+                val wanted = if (isFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                val hasWanted = runCatching { provider.hasCamera(wanted) }.getOrDefault(true)
+                val sel = if (hasWanted) wanted else if (isFrontCamera) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+                val actualFront = if (hasWanted) isFrontCamera else !isFrontCamera
+                val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                val analysis = ImageAnalysis.Builder()
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+                analysis.setAnalyzer(executor) { proxy ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastFrame < 140L || !busy.compareAndSet(false, true)) { proxy.close(); return@setAnalyzer }
+                    lastFrame = now
+                    val raw = runCatching { proxy.toBitmap() }.getOrNull()
+                    val rot = proxy.imageInfo.rotationDegrees
+                    proxy.close()
+                    if (raw == null) { busy.set(false); return@setAnalyzer }
                     scope.launch(Dispatchers.Default) {
-                        val aligned = FaceRecognitionEngine.rotateAndMirrorBitmap(raw, rot, isFrontCamera)
-                        raw.recycle()
-                        val res = FaceRecognitionEngine.analyzeFrame(aligned, forEnrollment)
-                        aligned.recycle()
-                        withContext(Dispatchers.Main) { latestCb(res) }
+                        try {
+                            FaceRecognitionEngine.init(ctx)
+                            val aligned = FaceRecognitionEngine.rotateAndMirrorBitmap(raw, rot, actualFront)
+                            raw.recycle()
+                            val res = FaceRecognitionEngine.analyzeFrame(aligned, latestEnroll)
+                            aligned.recycle()
+                            withContext(Dispatchers.Main) { latestCb(res) }
+                        } finally { busy.set(false) }
                     }
                 }
-            }
-            val sel = if (isFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-            runCatching { provider.unbindAll(); provider.bindToLifecycle(lifecycleOwner, sel, preview, analysis) }
-        }, ContextCompat.getMainExecutor(ctx))
-        previewView
-    })
+                runCatching { provider.unbindAll(); provider.bindToLifecycle(lifecycleOwner, sel, preview, analysis) }
+            }, ContextCompat.getMainExecutor(ctx))
+            previewView
+        })
+    }
 }

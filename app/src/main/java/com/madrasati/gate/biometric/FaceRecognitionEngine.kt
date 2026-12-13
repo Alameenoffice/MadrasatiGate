@@ -1,5 +1,6 @@
 package com.madrasati.gate.biometric
 
+import android.content.Context
 import android.graphics.*
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.*
@@ -36,8 +37,10 @@ object FaceRecognitionEngine {
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-            .setMinFaceSize(0.18f).build()
+            .setMinFaceSize(0.16f).build()
     )
+
+    fun init(context: Context): Boolean = FaceNetEmbedder.ensureLoaded(context)
 
     fun rotateAndMirrorBitmap(src: Bitmap, rot: Int, isFront: Boolean): Bitmap {
         val m = Matrix()
@@ -47,17 +50,18 @@ object FaceRecognitionEngine {
     }
 
     fun matchesPose(r: FaceAnalysisResult, step: FacePoseStep): Boolean {
-        if (!r.faceDetected || r.vector == null || r.faceWidthRatio < 0.19f) return false
+        if (!r.faceDetected || !r.isLiveAndCentered || r.vector == null || r.faceWidthRatio < 0.18f) return false
         return when (step) {
-            FacePoseStep.FRONT -> abs(r.screenYaw) <= 10f && abs(r.pitch) <= 12f && abs(r.roll) <= 14f
-            FacePoseStep.RIGHT -> r.screenYaw in 11f..40f && abs(r.pitch) <= 22f
-            FacePoseStep.LEFT -> r.screenYaw in -40f..-11f && abs(r.pitch) <= 22f
-            FacePoseStep.UP -> r.pitch in 9f..35f && abs(r.screenYaw) <= 22f
-            FacePoseStep.DOWN -> r.pitch in -35f..-8f && abs(r.screenYaw) <= 22f
+            FacePoseStep.FRONT -> abs(r.screenYaw) <= 11f && abs(r.pitch) <= 13f && abs(r.roll) <= 15f
+            FacePoseStep.RIGHT -> r.screenYaw in 11f..42f && abs(r.pitch) <= 24f
+            FacePoseStep.LEFT -> r.screenYaw in -42f..-11f && abs(r.pitch) <= 24f
+            FacePoseStep.UP -> r.pitch in 9f..36f && abs(r.screenYaw) <= 24f
+            FacePoseStep.DOWN -> r.pitch in -36f..-8f && abs(r.screenYaw) <= 24f
         }
     }
 
     suspend fun analyzeFrame(bitmap: Bitmap, forEnrollment: Boolean = false): FaceAnalysisResult {
+        if (!FaceNetEmbedder.isReady) return FaceAnalysisResult(false, false, "جارٍ تهيئة محرك الذكاء الاصطناعي...")
         val faces = detectFaces(bitmap)
         if (faces.isEmpty()) return FaceAnalysisResult(false, false, "قف أمام الكاميرا لتسجيل حضورك")
         val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }!!
@@ -67,17 +71,25 @@ object FaceRecognitionEngine {
         val nose = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
         val rawYaw = face.headEulerAngleY; val pitch = face.headEulerAngleX; val roll = face.headEulerAngleZ
         val screenYaw = if (lEye != null && rEye != null && nose != null) {
-            val s = if (nose.x >= (lEye.x + rEye.x) * 0.5f) 1f else -1f
-            s * abs(rawYaw)
+            (if (nose.x >= (lEye.x + rEye.x) * 0.5f) 1f else -1f) * abs(rawYaw)
         } else rawYaw
-        if (ratio < 0.17f) return FaceAnalysisResult(true, false, "اقترب قليلاً من الكاميرا", screenYaw = screenYaw, pitch = pitch, roll = roll, faceWidthRatio = ratio)
-        val maxY = if (forEnrollment) 42f else 28f; val maxP = if (forEnrollment) 38f else 24f; val maxR = if (forEnrollment) 28f else 22f
+        if (ratio < 0.16f) return FaceAnalysisResult(true, false, "اقترب قليلاً من الكاميرا", screenYaw = screenYaw, pitch = pitch, roll = roll, faceWidthRatio = ratio)
+        val maxY = if (forEnrollment) 44f else 34f; val maxP = if (forEnrollment) 38f else 28f; val maxR = if (forEnrollment) 30f else 26f
         if (abs(rawYaw) > maxY || abs(pitch) > maxP || abs(roll) > maxR) {
             return FaceAnalysisResult(true, false, "وجّه وجهك نحو الكاميرا", screenYaw = screenYaw, pitch = pitch, roll = roll, faceWidthRatio = ratio)
         }
-        val eyesOpen = ((face.leftEyeOpenProbability ?: 0.8f) + (face.rightEyeOpenProbability ?: 0.8f)) / 2f
-        val vec = extractAlignedVector(bitmap, face) ?: return FaceAnalysisResult(true, false, "اضبط الإضاءة وموضع الوجه", screenYaw = screenYaw, pitch = pitch, roll = roll, faceWidthRatio = ratio)
-        return FaceAnalysisResult(true, true, "تم التقاط الملامح", vec, eyesOpen, screenYaw, pitch, roll, ratio)
+        val eyesOpen = ((face.leftEyeOpenProbability ?: 0.85f) + (face.rightEyeOpenProbability ?: 0.85f)) / 2f
+        val crop = alignedCrop(bitmap, face, FaceNetEmbedder.inputSize)
+            ?: return FaceAnalysisResult(true, false, "اضبط موضع الوجه داخل الدائرة", screenYaw = screenYaw, pitch = pitch, roll = roll, faceWidthRatio = ratio)
+        val q = FaceNetEmbedder.checkQuality(crop, strict = forEnrollment)
+        if (!q.ok) {
+            crop.recycle()
+            return FaceAnalysisResult(true, false, q.reason, eyesOpenProb = eyesOpen, screenYaw = screenYaw, pitch = pitch, roll = roll, faceWidthRatio = ratio)
+        }
+        val vec = FaceNetEmbedder.embedWithMirror(crop)
+        crop.recycle()
+        if (vec == null) return FaceAnalysisResult(true, false, "اضبط الإضاءة وموضع الوجه", screenYaw = screenYaw, pitch = pitch, roll = roll, faceWidthRatio = ratio)
+        return FaceAnalysisResult(true, true, "تم التقاط الملامح بدقة عالية", vec, eyesOpen, screenYaw, pitch, roll, ratio)
     }
 
     private suspend fun detectFaces(bitmap: Bitmap): List<Face> = suspendCancellableCoroutine { cont ->
@@ -86,103 +98,89 @@ object FaceRecognitionEngine {
             .addOnFailureListener { if (cont.isActive) cont.resume(emptyList()) }
     }
 
-    private fun alignedCrop48(src: Bitmap, face: Face): Pair<Bitmap, Float>? {
+    private fun alignedCrop(src: Bitmap, face: Face, size: Int): Bitmap? {
         val lE = face.getLandmark(FaceLandmark.LEFT_EYE)?.position
         val rE = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
-        val out = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         if (lE != null && rE != null) {
             val e1 = if (lE.x <= rE.x) lE else rE; val e2 = if (lE.x <= rE.x) rE else lE
             val dx = e2.x - e1.x; val dy = e2.y - e1.y; val d = hypot(dx, dy)
-            if (d >= 12f) {
+            if (d >= 16f) {
                 val ang = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                val sc = (48f * 0.44f) / d
+                val cosYaw = cos(Math.toRadians(abs(face.headEulerAngleY).coerceAtMost(42f).toDouble())).toFloat().coerceAtLeast(0.74f)
+                val dEff = max(d / cosYaw, face.boundingBox.width() * 0.35f)
+                val sc = (size * 0.38f) / dEff
                 val m = Matrix().apply {
                     postTranslate(-(e1.x + e2.x) * 0.5f, -(e1.y + e2.y) * 0.5f)
-                    postRotate(-ang); postScale(sc, sc); postTranslate(24f, 16.8f)
+                    postRotate(-ang); postScale(sc, sc); postTranslate(size * 0.5f, size * 0.37f)
                 }
-                Canvas(out).drawBitmap(src, m, Paint(Paint.FILTER_BITMAP_FLAG))
-                return out to ang
+                Canvas(out).drawBitmap(src, m, paint)
+                return out
             }
         }
-        val b = face.boundingBox; val l = max(0, b.left); val t = max(0, b.top)
-        val w = min(src.width, b.right) - l; val h = min(src.height, b.bottom) - t
-        if (w < 24 || h < 24) { out.recycle(); return null }
-        Canvas(out).drawBitmap(src, Rect(l, t, l + w, t + h), Rect(0, 0, 48, 48), Paint(Paint.FILTER_BITMAP_FLAG))
-        return out to 0f
+        val b = face.boundingBox; val padX = (b.width() * 0.12f).toInt(); val padY = (b.height() * 0.14f).toInt()
+        val l = max(0, b.left - padX); val t = max(0, b.top - padY)
+        val r = min(src.width, b.right + padX); val bt = min(src.height, b.bottom + padY)
+        if (r - l < 32 || bt - t < 32) { out.recycle(); return null }
+        Canvas(out).drawBitmap(src, Rect(l, t, r, bt), Rect(0, 0, size, size), paint)
+        return out
     }
 
-    private fun extractAlignedVector(src: Bitmap, face: Face): FloatArray? {
-        val (bmp, angDeg) = alignedCrop48(src, face) ?: return null
-        val n = 48; val g = FloatArray(n * n); val sat = FloatArray((n + 1) * (n + 1))
-        for (y in 0 until n) for (x in 0 until n) {
-            val c = bmp.getPixel(x, y)
-            val v = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
-            g[y * n + x] = v
-            sat[(y + 1) * (n + 1) + (x + 1)] = v + sat[y * (n + 1) + (x + 1)] + sat[(y + 1) * (n + 1) + x] - sat[y * (n + 1) + x]
-        }
-        bmp.recycle()
-        val norm = FloatArray(n * n); var sq = 0f
-        for (y in 0 until n) for (x in 0 until n) {
-            val x0 = max(0, x - 3); val x1 = min(n - 1, x + 3); val y0 = max(0, y - 3); val y1 = min(n - 1, y + 3)
-            val sum = sat[(y1 + 1) * (n + 1) + (x1 + 1)] - sat[y0 * (n + 1) + (x1 + 1)] - sat[(y1 + 1) * (n + 1) + x0] + sat[y0 * (n + 1) + x0]
-            val d = g[y * n + x] - sum / ((x1 - x0 + 1) * (y1 - y0 + 1))
-            norm[y * n + x] = d; sq += d * d
-        }
-        val std = max(1f, sqrt(sq / (n * n))); for (i in norm.indices) norm[i] /= std
-        val hog = FloatArray(128)
-        for (cy in 0 until 4) for (cx in 0 until 4) {
-            val bins = FloatArray(8)
-            for (y in max(1, cy * 12) until min(n - 1, (cy + 1) * 12)) for (x in max(1, cx * 12) until min(n - 1, (cx + 1) * 12)) {
-                val gx = norm[y * n + x + 1] - norm[y * n + x - 1]; val gy = norm[(y + 1) * n + x] - norm[(y - 1) * n + x]
-                var a = atan2(gy, gx); if (a < 0f) a += PI.toFloat()
-                bins[((a / PI.toFloat()) * 8f).toInt().coerceIn(0, 7)] += hypot(gx, gy)
-            }
-            val m = bins.sum() / 8f; for (k in 0 until 8) bins[k] -= m; l2Norm(bins)
-            System.arraycopy(bins, 0, hog, (cy * 4 + cx) * 8, 8)
-        }
-        l2Norm(hog)
-        val patch = FloatArray(36)
-        for (py in 0 until 6) for (px in 0 until 6) {
-            var s = 0f; for (y in py * 8 until (py + 1) * 8) for (x in px * 8 until (px + 1) * 8) s += norm[y * n + x]
-            patch[py * 6 + px] = s / 64f
-        }
-        val pm = patch.sum() / 36f; for (i in patch.indices) patch[i] -= pm; l2Norm(patch)
-        val geo = FloatArray(28)
-        val lE = face.getLandmark(FaceLandmark.LEFT_EYE)?.position; val rE = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
-        if (lE != null && rE != null) {
-            val d = max(1f, hypot(rE.x - lE.x, rE.y - lE.y)); val mx = (lE.x + rE.x) * 0.5f; val my = (lE.y + rE.y) * 0.5f
-            val rad = -Math.toRadians(angDeg.toDouble()); val cs = cos(rad).toFloat(); val sn = sin(rad).toFloat()
-            val refs = listOf(FaceLandmark.NOSE_BASE to (0f to 0.58f), FaceLandmark.MOUTH_LEFT to (-0.38f to 1.04f), FaceLandmark.MOUTH_RIGHT to (0.38f to 1.04f), FaceLandmark.MOUTH_BOTTOM to (0f to 1.16f), FaceLandmark.LEFT_CHEEK to (-0.62f to 0.52f), FaceLandmark.RIGHT_CHEEK to (0.62f to 0.52f))
-            var gi = 0
-            refs.forEach { (lm, def) -> face.getLandmark(lm)?.position?.let { pt -> val rx = (pt.x - mx) * cs - (pt.y - my) * sn; val ry = (pt.x - mx) * sn + (pt.y - my) * cs; geo[gi++] = rx / d - def.first; geo[gi++] = ry / d - def.second } }
-            geo[24] = face.boundingBox.width().toFloat() / max(1f, face.boundingBox.height().toFloat()) - 0.85f
-            geo[25] = d / max(1f, face.boundingBox.width().toFloat()) - 0.44f
-            l2Norm(geo)
-        }
-        val out = FloatArray(192)
-        for (i in 0 until 128) out[i] = hog[i] * 0.62f
-        for (i in 0 until 36) out[128 + i] = patch[i] * 0.25f
-        for (i in 0 until 28) out[164 + i] = geo[i] * 0.13f
-        l2Norm(out); return out
+    fun buildEnrolledTemplates(samples: List<FloatArray>): List<FloatArray> {
+        val valid = samples.filter { it.size == FaceNetEmbedder.embeddingDim }
+        if (valid.size <= 1) return valid
+        val centroid = averageNorm(valid) ?: return valid
+        return listOf(centroid) + valid.take(6)
     }
 
-    private fun l2Norm(v: FloatArray) { var s = 0f; for (x in v) s += x * x; val n = sqrt(s); if (n > 1e-6f) for (i in v.indices) v[i] /= n }
+    fun adaptProfileIfNeeded(profile: BiometricProfile, query: FloatArray, similarity: Float): BiometricProfile? {
+        if (query.size != 512 || !profile.isNeuralV2 || similarity < 0.72f) return null
+        if (System.currentTimeMillis() - profile.updatedAt < 12L * 3600L * 1000L) return null
+        val vecs = profile.faceVectors.filter { it.size == 512 }
+        if (vecs.isEmpty()) return null
+        var maxDot = -1f
+        for (v in vecs) { val d = dot(query, v); if (d > maxDot) maxDot = d }
+        if (maxDot > 0.91f) return null
+        val base = if (vecs.size > 1) vecs.drop(1) else vecs
+        val updatedBase = (base + listOf(query.copyOf())).takeLast(7)
+        val centroid = averageNorm(updatedBase) ?: return null
+        return profile.copy(faceVectors = listOf(centroid) + updatedBase, updatedAt = System.currentTimeMillis())
+    }
 
-    fun findBestMatch(query: FloatArray, profiles: Collection<BiometricProfile>, threshold: Float = 0.56f): FaceMatchResult? {
-        val effThresh = if (query.size == 144) 0.80f else threshold
+    fun findBestMatch(query: FloatArray, profiles: Collection<BiometricProfile>, threshold: Float = 0.58f): FaceMatchResult? {
+        val isNeural = query.size == 512
+        val effThresh = if (isNeural) threshold else 0.70f
         var best: BiometricProfile? = null; var bestS = -1f; var secondS = -1f
         for (p in profiles) {
+            val vecs = p.faceVectors.filter { it.size == query.size }
+            if (vecs.isEmpty()) continue
             var t1 = -1f; var t2 = -1f
-            for (v in p.faceVectors) {
-                if (v.size != query.size) continue
-                var dot = 0f; for (i in query.indices) dot += query[i] * v[i]
-                if (dot > t1) { t2 = t1; t1 = dot } else if (dot > t2) t2 = dot
+            for (v in vecs) {
+                val d = dot(query, v)
+                if (d > t1) { t2 = t1; t1 = d } else if (d > t2) t2 = d
             }
-            if (t1 < -0.5f) continue
-            val sc = if (t2 > -0.5f) t1 * 0.78f + t2 * 0.22f else t1
+            val sc = if (isNeural && vecs.size >= 3) {
+                val cDot = dot(query, vecs[0])
+                t1 * 0.65f + t2 * 0.20f + cDot * 0.15f
+            } else if (t2 > -0.5f) t1 * 0.78f + t2 * 0.22f else t1
             if (sc > bestS) { secondS = bestS; bestS = sc; best = p } else if (sc > secondS) secondS = sc
         }
-        val marginOk = secondS < -0.5f || bestS >= 0.72f || (bestS - secondS) >= 0.045f
+        val marginOk = secondS < -0.5f || bestS >= 0.74f || (bestS - secondS) >= 0.06f
         return if (best != null && bestS >= effThresh && marginOk) FaceMatchResult(best, bestS) else null
+    }
+
+    private fun dot(a: FloatArray, b: FloatArray): Float {
+        var s = 0f; for (i in a.indices) s += a[i] * b[i]; return s
+    }
+
+    private fun averageNorm(list: List<FloatArray>): FloatArray? {
+        val dim = list.firstOrNull()?.size ?: return null
+        val avg = FloatArray(dim)
+        for (v in list) for (i in 0 until dim) avg[i] += v[i]
+        var sq = 0f; for (x in avg) sq += x * x
+        val n = sqrt(sq); if (n < 1e-6f) return null
+        for (i in avg.indices) avg[i] /= n
+        return avg
     }
 }

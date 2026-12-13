@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -22,10 +23,11 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.*
 @Composable
-fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<String, BiometricProfile>, recentEvents: List<GateCheckInEvent>, bannerEvent: GateCheckInEvent?, usbLabel: String, usbConnected: Boolean, pendingOffline: Int, isSyncing: Boolean, hasCameraPerm: Boolean, onRequestCamera: () -> Unit, onFaceMatched: (GatePerson) -> Unit, onOpenFingerprintTest: () -> Unit, onSyncNow: () -> Unit, onOpenAdmin: () -> Unit, onDismissBanner: () -> Unit) {
+fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<String, BiometricProfile>, recentEvents: List<GateCheckInEvent>, bannerEvent: GateCheckInEvent?, usbLabel: String, usbConnected: Boolean, pendingOffline: Int, isSyncing: Boolean, hasCameraPerm: Boolean, onRequestCamera: () -> Unit, onFaceMatched: (GatePerson) -> Unit, onOpenFingerprintTest: () -> Unit, onSyncNow: () -> Unit, onOpenAdmin: () -> Unit, onDismissBanner: () -> Unit, onAdaptProfile: (BiometricProfile) -> Unit = {}) {
   var liveHint by remember { mutableStateOf("قف أمام الكاميرا لتسجيل حضورك") }
   var ringState by remember { mutableStateOf("IDLE") }; var holdUntil by remember { mutableLongStateOf(0L) }
   var candId by remember { mutableStateOf("") }; var unknownStreak by remember { mutableIntStateOf(0) }
+  var useFrontCam by remember { mutableStateOf(true) }
   var nowClock by remember { mutableStateOf("") }; val haptic = LocalHapticFeedback.current
   val rosterById = remember(roster) { roster.associateBy { it.id } }
   val todayIso = remember(nowClock) { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
@@ -77,7 +79,7 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
           Spacer(Modifier.height(10.dp))
           Text("الدوام المعتمد (${config.shiftTypeArabic}): ${config.shiftStart} - ${config.shiftEnd}", fontSize = 11.5.sp, color = Color(0xFF94A3B8), textAlign = TextAlign.Center)
         }
-      } else if (hasCameraPerm) FaceCameraAnalyzer(true) { res ->
+      } else if (hasCameraPerm) FaceCameraAnalyzer(useFrontCam) { res ->
         val now = System.currentTimeMillis(); if (now < holdUntil) return@FaceCameraAnalyzer
         if (!res.faceDetected) { ringState = "IDLE"; liveHint = "قف أمام الكاميرا لتسجيل حضورك" }
         else if (!res.isLiveAndCentered || res.vector == null) { ringState = "SCAN"; liveHint = "جارٍ التحليل • ${res.statusHint}" }
@@ -85,16 +87,17 @@ fun KioskGateScreen(config: GateConfig, roster: List<GatePerson>, profiles: Map<
           val m = FaceRecognitionEngine.findBestMatch(res.vector, profiles.values); val person = m?.let { rosterById[it.profile.personId] }
           if (person != null && m != null) {
             unknownStreak = 0
-            if (m.similarity >= 0.68f || candId == person.id) { candId = ""; ringState = "MATCH"; liveHint = "مرحباً ${person.fullName}"; holdUntil = now + 2200L; onFaceMatched(person) }
+            if (m.similarity >= 0.70f || candId == person.id) { candId = ""; ringState = "MATCH"; liveHint = "مرحباً ${person.fullName}"; holdUntil = now + 2200L; FaceRecognitionEngine.adaptProfileIfNeeded(m.profile, res.vector, m.similarity)?.let(onAdaptProfile); onFaceMatched(person) }
             else { candId = person.id; ringState = "SCAN"; liveHint = "جارٍ التحقق من الهوية..." }
           } else {
             candId = ""; unknownStreak += 1
-            if (unknownStreak >= 3) { unknownStreak = 0; ringState = "UNKNOWN"; com.madrasati.gate.GateSoundPlayer.playError(); liveHint = "وجه غير مسجّل — فعّله من الإدارة"; holdUntil = now + 2200L; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+            if (unknownStreak >= 4) { unknownStreak = 0; ringState = "UNKNOWN"; com.madrasati.gate.GateSoundPlayer.playError(); liveHint = if (profiles.values.any { it.faceVectors.isNotEmpty() } && profiles.values.none { it.isNeuralV2 }) "حدّث بصمات الوجوه للجيل الجديد من الإدارة" else "وجه غير مسجّل — فعّله من الإدارة"; holdUntil = now + 2200L; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
             else { ringState = "SCAN"; liveHint = "جارٍ مطابقة الملامح..." }
           }
         }
       } else Button(onClick = onRequestCamera) { Text("تفعيل الكاميرا لبصمة الوجه") }
       if (!gateLocked) GateScannerOverlay(ringColor, ringState == "SCAN")
+      if (!gateLocked && hasCameraPerm) Surface(onClick = { useFrontCam = !useFrontCam; candId = ""; unknownStreak = 0 }, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp), shape = CircleShape, color = Color.Black.copy(0.62f), border = BorderStroke(1.dp, Color.White.copy(0.28f))) { Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) { Icon(Icons.Filled.FlipCameraAndroid, "تبديل الكاميرا", tint = Color.White, modifier = Modifier.size(20.dp)) } }
       if (!gateLocked && bannerEvent == null) Surface(Modifier.align(Alignment.TopCenter).padding(12.dp), shape = RoundedCornerShape(20.dp), color = Color.Black.copy(0.62f), border = BorderStroke(1.dp, (when (winState) { GateWindowState.CHECKOUT_WINDOW -> Color(0xFF38BDF8); GateWindowState.LATE -> GoldAccent; GateWindowState.ABSENT_CUTOFF -> Color(0xFFF87171); else -> Color(0xFF34D399) }).copy(0.55f))) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
           Box(Modifier.size(7.dp).clip(CircleShape).background(when (winState) { GateWindowState.CHECKOUT_WINDOW -> Color(0xFF38BDF8); GateWindowState.LATE -> GoldAccent; GateWindowState.ABSENT_CUTOFF -> Color(0xFFF87171); else -> Color(0xFF4ADE80) }))

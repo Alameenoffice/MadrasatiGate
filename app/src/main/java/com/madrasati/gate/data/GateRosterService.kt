@@ -59,7 +59,7 @@ class GateRosterService(private val store: GateLocalAndHttp) {
             val mapRaw = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles_map.json").orEmpty()
             runCatching { val o = JSONObject(mapRaw); val ks = o.keys(); while (ks.hasNext()) { BiometricProfile.fromJson(o.optJSONObject(ks.next()) ?: continue)?.let { p -> cloudTimes[p.personId] = maxOf(cloudTimes[p.personId] ?: 0L, p.updatedAt); if (merged[p.personId] == null || p.updatedAt >= merged[p.personId]!!.updatedAt) merged[p.personId] = p } } }
             val profRaw = store.httpGet("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles.json").orEmpty()
-            store.parseProfilesJson(profRaw).forEach { (k, v) -> cloudTimes[k] = maxOf(cloudTimes[k] ?: 0L, v.updatedAt); if (merged[k] == null || v.updatedAt >= merged[k]!!.updatedAt) merged[k] = v }
+            store.parseProfilesJson(profRaw).forEach { (k, v) -> cloudTimes[k] = maxOf(cloudTimes[k] ?: 0L, v.updatedAt); val cur = merged[k]; if (cur == null || (v.updatedAt >= cur.updatedAt && (v.isNeuralV2 || !cur.isNeuralV2))) merged[k] = v }
             merged.values.forEach { p -> if (p.updatedAt > (cloudTimes[p.personId] ?: 0L)) store.httpWrite("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles_map/${store.sanitizeSchoolId(p.personId)}.json", "PUT", p.toJson().toString()) }
             store.saveCachedProfiles(merged)
             val shift = fetchSchoolShift(sid)
@@ -157,11 +157,9 @@ class GateRosterService(private val store: GateLocalAndHttp) {
             val sid = GateRegistryResolver.resolve(store, schoolId)?.schoolId ?: store.sanitizeSchoolId(schoolId)
             if (sid.isNotBlank()) {
                 val pNew = map[profile.personId]!!
-                val ok1 = store.httpWrite("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles_map/${store.sanitizeSchoolId(pNew.personId)}.json", "PUT", pNew.toJson().toString())
-                val arr = JSONArray(); map.values.forEach { arr.put(it.toJson()) }
-                val body = JSONObject().put("payloadJson", arr.toString()).put("updatedAt", System.currentTimeMillis()).toString()
-                val ok2 = store.httpWrite("${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles.json", "PUT", body)
-                lastCloudSyncOk = ok1 || ok2
+                val url = "${GateFirebaseConfig.DATABASE_URL}/schools/$sid/gate_biometric_profiles_map/${store.sanitizeSchoolId(pNew.personId)}.json"
+                val payload = pNew.toJson().toString()
+                lastCloudSyncOk = store.httpWrite(url, "PUT", payload) || store.httpWrite(url, "PUT", payload)
             }
             map
         }

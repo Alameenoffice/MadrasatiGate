@@ -18,6 +18,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
     buildFeatures { compose = true }
+    androidResources { noCompress += "tflite" }
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
@@ -35,5 +36,6 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
     implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
     implementation("androidx.biometric:biometric:1.1.0")
 }

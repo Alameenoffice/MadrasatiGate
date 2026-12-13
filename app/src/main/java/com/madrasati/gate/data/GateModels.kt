@@ -11,30 +11,23 @@ object GateFirebaseConfig {
 enum class PersonType(val arabicLabel: String) { STUDENT("طالب"), STAFF("كادر") }
 
 data class GatePerson(
-    val id: String,
-    val fullName: String,
-    val type: PersonType,
-    val roleLabel: String,
-    val gradeClass: String = "",
-    val sectionName: String = "",
-    val username: String = ""
+    val id: String, val fullName: String, val type: PersonType, val roleLabel: String,
+    val gradeClass: String = "", val sectionName: String = "", val username: String = ""
 )
 
 data class BiometricProfile(
-    val personId: String,
-    val personName: String,
-    val personType: PersonType,
-    val faceVectors: List<FloatArray> = emptyList(),
-    val hasDeviceFingerprint: Boolean = false,
-    val usbTemplateHex: String = "",
-    val updatedAt: Long = System.currentTimeMillis()
+    val personId: String, val personName: String, val personType: PersonType,
+    val faceVectors: List<FloatArray> = emptyList(), val hasDeviceFingerprint: Boolean = false,
+    val usbTemplateHex: String = "", val updatedAt: Long = System.currentTimeMillis()
 ) {
+    val isNeuralV2: Boolean get() = faceVectors.any { it.size == 512 }
+
     fun toJson(): JSONObject = JSONObject().apply {
+        val valid = faceVectors.filter { BiometricCodec.isValid(it) }
         put("personId", personId); put("personName", personName); put("personType", personType.name)
-        put("hasDeviceFingerprint", hasDeviceFingerprint); put("usbTemplateHex", usbTemplateHex); put("updatedAt", updatedAt)
-        val arr = JSONArray()
-        faceVectors.forEach { vec -> val v = JSONArray(); vec.forEach { v.put(it.toDouble()) }; arr.put(v) }
-        put("faceVectors", arr)
+        put("hasDeviceFingerprint", hasDeviceFingerprint); put("usbTemplateHex", usbTemplateHex)
+        put("updatedAt", updatedAt); put("engineVersion", if (valid.any { it.size == 512 }) 2 else 1)
+        put("faceVectorsB64", BiometricCodec.encodeQ16(valid))
     }
 
     companion object {
@@ -42,13 +35,13 @@ data class BiometricProfile(
             val id = o.optString("personId").trim()
             if (id.isEmpty()) return null
             val type = runCatching { PersonType.valueOf(o.optString("personType", "STUDENT")) }.getOrDefault(PersonType.STUDENT)
-            val vecs = mutableListOf<FloatArray>()
-            val arr = o.optJSONArray("faceVectors")
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
+            val vecs = BiometricCodec.decodeQ16(o.optJSONArray("faceVectorsB64")).toMutableList()
+            if (vecs.isEmpty()) {
+                val arr = o.optJSONArray("faceVectors")
+                if (arr != null) for (i in 0 until arr.length()) {
                     val v = arr.optJSONArray(i) ?: continue
                     val f = FloatArray(v.length()) { idx -> v.optDouble(idx, 0.0).toFloat() }
-                    if (f.isNotEmpty()) vecs.add(f)
+                    if (f.isNotEmpty() && BiometricCodec.normalizeInPlace(f)) vecs.add(f)
                 }
             }
             return BiometricProfile(id, o.optString("personName"), type, vecs, o.optBoolean("hasDeviceFingerprint", false), o.optString("usbTemplateHex", ""), o.optLong("updatedAt", 0L))

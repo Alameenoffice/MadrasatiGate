@@ -36,12 +36,21 @@ class GateLocalAndHttp(context: Context) {
             .putString("shift_end", cfg.shiftEnd).putInt("late_grace", cfg.lateGraceMinutes).putInt("absence_after_hours", cfg.absenceAfterHours).putString("weekend_days_csv", cfg.weekendDaysCsv).putString("today_holiday_label", cfg.todayHolidayLabel).putString("today_holiday_date", cfg.todayHolidayDate).apply()
     }
 
-    fun loadCachedProfiles(): Map<String, BiometricProfile> =
-        parseProfilesJson(prefs.getString("biometric_profiles", null).orEmpty())
+    private val profilesFile = java.io.File(context.filesDir, "gate_biometric_profiles_v2.json")
+    private val profilesLock = Any()
 
-    fun saveCachedProfiles(profiles: Map<String, BiometricProfile>) {
+    fun loadCachedProfiles(): Map<String, BiometricProfile> = synchronized(profilesLock) {
+        val txt = if (profilesFile.exists()) runCatching { profilesFile.readText(Charsets.UTF_8) }.getOrDefault("") else ""
+        if (txt.isNotBlank()) parseProfilesJson(txt)
+        else parseProfilesJson(prefs.getString("biometric_profiles", null).orEmpty())
+    }
+
+    fun saveCachedProfiles(profiles: Map<String, BiometricProfile>) = synchronized(profilesLock) {
         val arr = JSONArray(); profiles.values.forEach { arr.put(it.toJson()) }
-        prefs.edit().putString("biometric_profiles", arr.toString()).apply()
+        val json = arr.toString()
+        val tmp = java.io.File(profilesFile.parentFile, "gate_biometric_profiles_v2.tmp")
+        val ok = runCatching { tmp.writeText(json, Charsets.UTF_8); if (!tmp.renameTo(profilesFile)) profilesFile.writeText(json, Charsets.UTF_8); true }.getOrDefault(false)
+        if (ok) prefs.edit().remove("biometric_profiles").apply() else prefs.edit().putString("biometric_profiles", json).apply()
     }
 
     fun parseProfilesJson(raw: String): Map<String, BiometricProfile> {
