@@ -1,0 +1,7 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keepclasseswithmembernames class * { native <methods>; }
+-keep class org.tensorflow.** { *; }
+-dontwarn org.tensorflow.**
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class com.madrasati.gate.data.** { *; }

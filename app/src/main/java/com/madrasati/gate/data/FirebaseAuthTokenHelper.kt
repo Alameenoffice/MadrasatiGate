@@ -1,5 +1,6 @@
 package com.madrasati.gate.data
 
+import android.content.Context
 import android.os.SystemClock
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -8,10 +9,15 @@ import java.net.URLEncoder
 
 object FirebaseAuthTokenHelper {
     private const val API_KEY = "AIzaSyD0cqrHd0A4q1VPnzjQoN7IP6Qnf4aNtG0"
+    private const val PREFS = "madrasati_gate_auth"
+    private const val KEY_RT = "anon_refresh_token"
     private val tokenLock = Any()
+    @Volatile private var appCtx: Context? = null
     @Volatile private var cachedIdToken: String? = null
     @Volatile private var cachedRefreshToken: String? = null
     @Volatile private var tokenExpiresAtElapsedMs: Long = 0L
+
+    fun init(ctx: Context) { synchronized(tokenLock) { appCtx = ctx.applicationContext; if (cachedRefreshToken.isNullOrBlank()) cachedRefreshToken = appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.getString(KEY_RT, null)?.trim()?.takeIf { it.isNotEmpty() } } }
 
     fun getIdToken(forceRefresh: Boolean = false): String? {
         val now = SystemClock.elapsedRealtime()
@@ -86,7 +92,7 @@ object FirebaseAuthTokenHelper {
             val expiresInSec = json.optString("expiresIn", "3600").toLongOrNull() ?: 3600L
             if (idToken.isNotEmpty()) {
                 cachedIdToken = idToken
-                if (refreshToken.isNotEmpty()) cachedRefreshToken = refreshToken
+                if (refreshToken.isNotEmpty()) { cachedRefreshToken = refreshToken; appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putString(KEY_RT, refreshToken)?.apply() }
                 tokenExpiresAtElapsedMs = SystemClock.elapsedRealtime() + expiresInSec * 1000L
                 idToken
             } else null
@@ -108,7 +114,7 @@ object FirebaseAuthTokenHelper {
             val payload = "grant_type=refresh_token&refresh_token=${URLEncoder.encode(refreshToken, "UTF-8")}"
             conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode !in 200..299) {
-                cachedRefreshToken = null
+                if (conn.responseCode == 400) { cachedRefreshToken = null; appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.remove(KEY_RT)?.apply() }
                 return@runCatching null
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -118,7 +124,7 @@ object FirebaseAuthTokenHelper {
             val expiresInSec = json.optString("expires_in", "3600").toLongOrNull() ?: 3600L
             if (idToken.isNotEmpty()) {
                 cachedIdToken = idToken
-                if (newRefresh.isNotEmpty()) cachedRefreshToken = newRefresh
+                if (newRefresh.isNotEmpty()) { cachedRefreshToken = newRefresh; appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putString(KEY_RT, newRefresh)?.apply() }
                 tokenExpiresAtElapsedMs = SystemClock.elapsedRealtime() + expiresInSec * 1000L
                 idToken
             } else null

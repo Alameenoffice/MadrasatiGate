@@ -1,4 +1,5 @@
 package com.madrasati.gate
+import com.madrasati.gate.data.FirebaseAuthTokenHelper
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -30,7 +31,7 @@ import java.util.Locale
 class MainActivity : FragmentActivity() {
     private lateinit var repo: GateCloudRepository; private lateinit var fpManager: FingerprintGateManager
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState); repo = GateCloudRepository(this); fpManager = FingerprintGateManager(this).also { it.startMonitoringUsb() }
+        super.onCreate(savedInstanceState); FirebaseAuthTokenHelper.init(applicationContext); repo = GateCloudRepository(this); fpManager = FingerprintGateManager(this).also { it.startMonitoringUsb() }
         setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { MaterialTheme(colorScheme = darkColorScheme(primary = EmeraldMain, secondary = GoldAccent, background = BgDark, surface = Color(0xFF13222B)), typography = com.madrasati.gate.ui.GateTypography) { CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.bodyMedium.copy(fontFamily = com.madrasati.gate.ui.TajawalFont)) { MadrasatiGateRoot(repo, fpManager) } } } }
     }
     override fun onDestroy() { fpManager.stopMonitoringUsb(); super.onDestroy() }
