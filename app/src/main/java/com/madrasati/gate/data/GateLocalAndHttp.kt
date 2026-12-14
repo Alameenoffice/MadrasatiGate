@@ -105,7 +105,7 @@ class GateLocalAndHttp(context: Context) {
     fun httpGet(urlStr: String): String? {
         var c: HttpURLConnection? = null
         return try {
-            c = (URL(urlStr).openConnection() as HttpURLConnection).apply { requestMethod = "GET"; connectTimeout = 9000; readTimeout = 9000 }
+            c = (URL(urlStr).let { com.madrasati.gate.data.FirebaseAuthTokenHelper.openAuthenticatedConnection(it) }).apply { requestMethod = "GET"; connectTimeout = 9000; readTimeout = 9000 }
             if (c.responseCode in 200..299) BufferedReader(InputStreamReader(c.inputStream, Charsets.UTF_8)).use { it.readText() } else null
         } catch (_: Exception) { null } finally { c?.disconnect() }
     }
@@ -113,7 +113,7 @@ class GateLocalAndHttp(context: Context) {
     fun httpWrite(urlStr: String, method: String, body: String): Boolean {
         var c: HttpURLConnection? = null
         return try {
-            c = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            c = (URL(urlStr).let { com.madrasati.gate.data.FirebaseAuthTokenHelper.openAuthenticatedConnection(it) }).apply {
                 requestMethod = method; connectTimeout = 10000; readTimeout = 10000; doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
